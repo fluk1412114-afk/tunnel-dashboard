@@ -358,7 +358,6 @@ async function loadUsage(){
   $('#usageTotal').textContent=d.totalToday??0;
     $('#usageSuccess').textContent=d.successToday??0;
   $('#usageErrors').textContent=d.errorsToday??0;
-  const avg=Number(d.avgDurationMs??0);$('#usageAvg').textContent='เวลาเฉลี่ย '+avg+' ms';
   $('#usageTokens').textContent=Number(d.tokensToday||0).toLocaleString('th-TH');
   $('#usageInputTokens').textContent=Number(d.inputTokensToday||0).toLocaleString('th-TH');
   $('#usageOutputTokens').textContent=Number(d.outputTokensToday||0).toLocaleString('th-TH');

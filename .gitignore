@@ -9,6 +9,10 @@ API_KEY.txt
 *.crt
 *.cer
 
+# Generated portable release build artifacts
+.portable-build/
+dist/
+
 # Local caches and dependencies
 .serena/
 **/node_modules/

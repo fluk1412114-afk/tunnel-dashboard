@@ -12,8 +12,11 @@ const PROFILE=path.join(process.env.APPDATA||'','tunnel-client','remote-mcp.yaml
 const EXE=path.join(process.env.APPDATA||'','MCPAIPluginTunnelManagerFlutter','bin','tunnel-client.exe');
 const BUNDLED_TUNNEL=path.join(ROOT,'remote-mcp-bridge','vendor','tunnel-client','tunnel-client.exe');
 const STORE=path.join(process.env.APPDATA||'','TunnelDashboard');
-const CREDENTIAL=path.join(STORE,'api-key.dpapi');
+const LOCAL_STORE=path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'TunnelDashboard');
+const CREDENTIAL=path.join(LOCAL_STORE,'api-key.dpapi');
+const LEGACY_CREDENTIAL=path.join(STORE,'api-key.dpapi');
 const PIDFILE=path.join(STORE,'tunnel-client.pid');
+const RECONNECT_FILE=path.join(STORE,'auto-reconnect.json');
 const LOGFILE=path.join(STORE,'tunnel-client.log');
 const USAGE_FILE=path.join(STORE,'usage.jsonl');
 const SESSION_USAGE_FILE=path.join(STORE,'session-usage.json');
@@ -26,6 +29,35 @@ const BRIDGE_COMMAND=BRIDGE_LAUNCHER.replace(/\\/g,'/');
 let busy=false;
 let actionBusy=false;
 let credentialMaskCache='',credentialMaskLoaded=false;
+let autoReconnectEnabled=false,reconnectTimer=null,reconnectAttempt=0,reconnecting=false,lastTunnelError='';
+const reconnectDelays=[2000,5000,10000,20000,30000,60000];
+async function saveReconnectPreference(){await fs.mkdir(STORE,{recursive:true});await fs.writeFile(RECONNECT_FILE,JSON.stringify({enabled:autoReconnectEnabled,updatedAt:new Date().toISOString()}),'utf8');}
+async function loadReconnectPreference(){try{const saved=JSON.parse(await fs.readFile(RECONNECT_FILE,'utf8'));autoReconnectEnabled=saved.enabled===true;}catch{autoReconnectEnabled=false;}}
+function cancelReconnect(){if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}reconnecting=false;reconnectAttempt=0;}
+function scheduleReconnect(reason='Tunnel connection lost'){
+  if(!autoReconnectEnabled||reconnectTimer||reconnecting||actionBusy||busy)return;
+  if(reconnectAttempt>=12){lastTunnelError='Auto Reconnect stopped after 12 unsuccessful attempts';logEvent('error',lastTunnelError);return;}
+  const delay=reconnectDelays[Math.min(reconnectAttempt,reconnectDelays.length-1)];
+  reconnectAttempt++;
+  logEvent('warning',reason+' · retry '+reconnectAttempt+'/12 in '+Math.round(delay/1000)+'s');
+  reconnectTimer=setTimeout(async()=>{
+    reconnectTimer=null;
+    if(!autoReconnectEnabled||actionBusy)return;
+    reconnecting=true;
+    try{
+      if(await probe(TUNNEL_PORT)){reconnectAttempt=0;lastTunnelError='';await logEvent('success','Tunnel connection recovered');return;}
+      await logEvent('info','Auto Reconnect attempt '+reconnectAttempt+'/12');
+      await startTunnel({automatic:true});
+      reconnectAttempt=0;lastTunnelError='';
+    }catch(error){lastTunnelError=String(error?.message||error);await logEvent('error','Auto Reconnect failed: '+lastTunnelError.slice(0,180));}
+    finally{reconnecting=false;if(autoReconnectEnabled&&!(await probe(TUNNEL_PORT)))scheduleReconnect('Tunnel is still disconnected');}
+  },delay);
+}
+setInterval(async()=>{
+  if(!autoReconnectEnabled||actionBusy||busy||reconnecting)return;
+  if(await probe(TUNNEL_PORT)){if(reconnectAttempt||reconnectTimer){cancelReconnect();lastTunnelError='';logEvent('success','Tunnel connection is healthy');}return;}
+  scheduleReconnect('Tunnel health check failed');
+},3000).unref?.();
 const sseClients=new Set();
 let currentActivity={state:'waiting',message:'Dashboard started; waiting for activity',at:new Date().toISOString()};
 function pushUpdate(kind='logs'){const nl=String.fromCharCode(10),payload='event: update'+nl+'data: '+JSON.stringify({kind,at:new Date().toISOString()})+nl+nl;for(const client of sseClients){try{client.write(payload)}catch{sseClients.delete(client)}}}
@@ -79,23 +111,37 @@ async function getPid(){
   try{return Number((await fs.readFile(PIDFILE,'utf8')).trim())}catch{return 0}
 }
 async function encryptKey(key){
-  await fs.mkdir(STORE,{recursive:true});
-  const enc=ps("$ErrorActionPreference='Stop';$v=[Console]::In.ReadToEnd();$s=ConvertTo-SecureString $v -AsPlainText -Force;ConvertFrom-SecureString -SecureString $s",key);
-  if(!enc||enc.length<20)throw Error('à¸šà¸±à¸™à¸—à¸¶à¸ API Key à¹„à¸¡à¹ˆà¸ªà¸³à¹€à¸£à¹‡à¸ˆ');
-  await fs.writeFile(CREDENTIAL,enc+'\n',{encoding:'utf8',mode:0o600});
+  await fs.mkdir(LOCAL_STORE,{recursive:true});
+  const script="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$v=[Console]::In.ReadToEnd();$bytes=[Text.Encoding]::UTF8.GetBytes($v);$protected=[Security.Cryptography.ProtectedData]::Protect($bytes,$null,[Security.Cryptography.DataProtectionScope]::LocalMachine);[Console]::Out.Write('TDAPI2:'+[Convert]::ToBase64String($protected))";
+  const enc=ps(script,key);
+  if(!enc.startsWith('TDAPI2:')||enc.length<20)throw Error('Could not encrypt API Key with machine-bound Windows DPAPI');
+  const tmp=CREDENTIAL+'.tmp-'+process.pid;
+  await fs.writeFile(tmp,enc,{encoding:'utf8',mode:0o600});
+  await fs.rename(tmp,CREDENTIAL);
+  await fs.rm(LEGACY_CREDENTIAL,{force:true}).catch(()=>{});
 }
 async function decryptKey(){
-  const script="$ErrorActionPreference='Stop';$v=[IO.File]::ReadAllText($env:TUNNEL_DASHBOARD_CREDENTIAL).Trim();$s=ConvertTo-SecureString -String $v;$p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s);try{[Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p))}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p)}";
-  return execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
-    encoding:'utf8',windowsHide:true,env:{...process.env,TUNNEL_DASHBOARD_CREDENTIAL:CREDENTIAL},
-    stdio:['ignore','pipe','pipe']
-  }).trim();
+  const script="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$v=[IO.File]::ReadAllText($env:TUNNEL_DASHBOARD_CREDENTIAL).Trim();if($v.StartsWith('TDAPI2:')){$blob=[Convert]::FromBase64String($v.Substring(7));$plain=[Security.Cryptography.ProtectedData]::Unprotect($blob,$null,[Security.Cryptography.DataProtectionScope]::LocalMachine);[Console]::Out.Write([Text.Encoding]::UTF8.GetString($plain))}elseif($v.StartsWith('TDAPI1:')){$blob=[Convert]::FromBase64String($v.Substring(7));$plain=[Security.Cryptography.ProtectedData]::Unprotect($blob,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Out.Write([Text.Encoding]::UTF8.GetString($plain))}else{$s=ConvertTo-SecureString -String $v;$p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s);try{[Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p))}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p)}}";
+  const readCredential=async(file)=>execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',windowsHide:true,env:{...process.env,TUNNEL_DASHBOARD_CREDENTIAL:file},stdio:['ignore','pipe','pipe']}).trim();
+  try{
+    await fs.access(CREDENTIAL);
+    return await readCredential(CREDENTIAL);
+  }catch(currentError){
+    try{
+      await fs.access(LEGACY_CREDENTIAL);
+      const legacyKey=await readCredential(LEGACY_CREDENTIAL);
+      if(!legacyKey)throw Error('Legacy credential is empty');
+      await encryptKey(legacyKey);
+      return legacyKey;
+    }catch(legacyError){
+      throw Error('No usable API Key is saved for this Windows device. Enter and save this device’s API Key in Dashboard Settings. Credential files from another device cannot be decrypted.');
+    }
+  }
 }
-
 async function maskedCredential(){
   if(credentialMaskLoaded)return credentialMaskCache;
   credentialMaskLoaded=true;
-  try{const key=await decryptKey();credentialMaskCache=key.length>8?key.slice(0,3)+'...'+key.slice(-4):'••••';}catch{credentialMaskCache='••••';}
+  try{const key=await decryptKey();credentialMaskCache=key.length>8?key.slice(0,3)+'...'+key.slice(-4):'••••';}catch{credentialMaskCache='';}
   return credentialMaskCache;
 }
 async function stopTunnel(){
@@ -127,14 +173,21 @@ async function ensureTunnelClientInstalled(){
   return{installed:true};
 }
 
-async function startTunnel(){
-  await ensureTunnelClientInstalled();
-  await logEvent('info','Start requested · checking local Tunnel Client port');
-  if(await probe(TUNNEL_PORT)){await logEvent('info','Tunnel Client already listening; no new process created');return{ok:true,alreadyRunning:true};}
-  if(busy)throw Error('à¸à¸³à¸¥à¸±à¸‡à¸”à¸³à¹€à¸™à¸´à¸™à¸à¸²à¸£à¸­à¸¢à¸¹à¹ˆ');
+async function startTunnel({automatic=false}={}){
+  if(busy)throw Error('Tunnel start is already in progress; duplicate process launch blocked');
   busy=true;
   let key='';
   try{
+    await ensureTunnelClientInstalled();
+    await logEvent('info',automatic?'Auto Reconnect · checking local Tunnel Client port':'Start requested · checking local Tunnel Client port');
+    if(await probe(TUNNEL_PORT)){lastTunnelError='';reconnectAttempt=0;await logEvent('info','Tunnel Client already listening; no new process created');return{ok:true,alreadyRunning:true};}
+    const existingPid=await getPid();
+    if(existingPid){
+      const check="$p=Get-Process -Id "+existingPid+" -ErrorAction SilentlyContinue; if($p -and $p.Path -ieq $env:TUNNEL_DASHBOARD_EXE){'MATCH'}else{'NO_MATCH'}";
+      let managed=false;try{managed=ps(check).trim()==='MATCH'}catch{}
+      if(managed)throw Error('Managed Tunnel Client PID '+existingPid+' is still running but not ready; duplicate launch blocked');
+      await fs.rm(PIDFILE,{force:true});
+    }
     await fs.mkdir(STORE,{recursive:true});
     await logEvent('info','Applying embedded Remote MCP Bridge profile');
     await ensureBridgeProfile();
@@ -147,19 +200,19 @@ async function startTunnel(){
     key='';
     if(!p.pid)throw Error('Windows à¹„à¸¡à¹ˆà¸ªà¸²à¸¡à¸²à¸£à¸–à¸ªà¸£à¹‰à¸²à¸‡ Tunnel Client process à¹„à¸”à¹‰');
     let exitInfo=null,launchError=null;
-    p.once('exit',(code,signal)=>{exitInfo={code,signal}});
+    p.once('exit',(code,signal)=>{exitInfo={code,signal};if(autoReconnectEnabled){lastTunnelError='Tunnel Client exited (code '+code+', signal '+signal+')';logEvent('error',lastTunnelError);scheduleReconnect('Tunnel Client process exited');}});
     p.once('error',e=>{launchError=e.message});
     await fs.writeFile(PIDFILE,String(p.pid),{encoding:'utf8',mode:0o600});
     p.unref();
     await logEvent('waiting','Waiting for Tunnel Client readiness on port '+TUNNEL_PORT);
     for(let i=0;i<40;i++){
-      if(await probe(TUNNEL_PORT)){await logEvent('success','Tunnel Client ready on port '+TUNNEL_PORT+' · PID '+p.pid);return{ok:true,pid:p.pid,logFile:LOGFILE};}
+      if(await probe(TUNNEL_PORT)){lastTunnelError='';reconnectAttempt=0;await logEvent('success','Tunnel Client ready on port '+TUNNEL_PORT+' · PID '+p.pid);return{ok:true,pid:p.pid,logFile:LOGFILE};}
       if(launchError)throw Error('Windows spawn error: '+launchError);
       if(exitInfo)throw Error('Tunnel Client process exited early (code '+exitInfo.code+', signal '+exitInfo.signal+'). à¸•à¸£à¸§à¸ˆ Log: '+LOGFILE);
       await new Promise(r=>setTimeout(r,500));
     }
     throw Error('Tunnel Client à¸¢à¸±à¸‡à¹„à¸¡à¹ˆ Ready à¸ à¸²à¸¢à¹ƒà¸™ 20 à¸§à¸´à¸™à¸²à¸—à¸µ à¸•à¸£à¸§à¸ˆ Log: '+LOGFILE);
-  }catch(error){await logEvent('error','Tunnel start failed: '+String(error?.message||error).slice(0,220));throw error;}finally{
+  }catch(error){lastTunnelError=String(error?.message||error);await logEvent('error','Tunnel start failed: '+lastTunnelError.slice(0,220));throw error;}finally{
     key='';
     busy=false;
   }
@@ -192,11 +245,12 @@ async function usageSummary(){
     rows=raw.replaceAll(String.fromCharCode(92)+'n',String.fromCharCode(10)).split(String.fromCharCode(10)).filter(Boolean).slice(-10000).map(line=>{try{return JSON.parse(line)}catch{return null}}).filter(Boolean);
   }catch{}
   const recent=rows.filter(x=>Number.isFinite(Date.parse(x.at)));
-  // Rolling output throughput: estimated output tokens completed in the last 60 seconds / 60 wall-clock seconds.
-  // Do not divide by summed tool durations: parallel tool calls would inflate the denominator.
-  const speedRows=recent.filter(x=>Date.parse(x.at)>=now-60_000);
+  // Per-command throughput: aggregate estimated output tokens divided by the measured execution time of those commands.
+  // This uses the same durationMs shown in Live Log (e.g. a 4000 ms command contributes 4 seconds).
+  const speedRows=recent.filter(x=>Number.isFinite(Number(x.durationMs))&&Number(x.durationMs)>0&&Number.isFinite(Number(x.outputTokensEstimate))).slice(-20);
   const speedOutputTokens=speedRows.reduce((n,x)=>n+Math.max(0,Number(x.outputTokensEstimate)||0),0);
-  const outputTokPerSec=Math.round((speedOutputTokens/60)*10)/10;
+  const speedDurationMs=speedRows.reduce((n,x)=>n+Number(x.durationMs),0);
+  const outputTokPerSec=speedDurationMs>0?Math.round((speedOutputTokens/(speedDurationMs/1000))*10)/10:0;
   const today=recent.filter(x=>localDay(x.at)===day);
   const lastSecond=recent.filter(x=>Date.parse(x.at)>=second);
   const last15Seconds=recent.filter(x=>Date.parse(x.at)>=now-15_000);
@@ -246,7 +300,7 @@ const secondBuckets=Array.from({length:10},(_,i)=>({millisecond:new Date(second+
     lastHour:lastHour.length,
     successToday:today.length-errors,
     errorsToday:errors,
-    inputTokensToday,outputTokensToday,tokensToday,tokenEstimate:true,outputTokPerSec,outputTokPerSecSamples:speedRows.length,outputTokPerSecWindowSeconds:60,outputTokPerSecBasis:'rolling_60s_estimated_output_tokens_divided_by_60s_wall_clock',contextAvailable:true,contextUsed:Number(sessionUsage.totalTokens)||0,contextLimit:132000,contextBasis:'current_mcp_session_estimate',sessionStartedAt:sessionUsage.startedAt||null,contextNote:'ประมาณการ Token สะสมใน MCP Bridge session นี้ เทียบกับงบอ้างอิง 132K (ไม่ใช่ Context จริงของ ChatGPT)' ,
+    inputTokensToday,outputTokensToday,tokensToday,tokenEstimate:true,outputTokPerSec,outputTokPerSecSamples:speedRows.length,outputTokPerSecDurationMs:speedDurationMs,outputTokPerSecBasis:'last_20_completed_commands_output_tokens_divided_by_sum_of_command_duration_ms',contextAvailable:true,contextUsed:Number(sessionUsage.totalTokens)||0,contextLimit:132000,contextBasis:'current_mcp_session_estimate',sessionStartedAt:sessionUsage.startedAt||null,contextNote:'ประมาณการ Token สะสมใน MCP Bridge session นี้ เทียบกับงบอ้างอิง 132K (ไม่ใช่ Context จริงของ ChatGPT)' ,
     avgDurationMs:durations.length?Math.round(durations.reduce((a,b)=>a+b,0)/durations.length):0,
     topTools,
     buckets,
@@ -280,13 +334,15 @@ async function latencySummary(){
 async function status(){
   const tunnelId=await getTunnelId();
   const ready=await probe(TUNNEL_PORT);
-  const credentialConfigured=await fs.access(CREDENTIAL).then(()=>true).catch(()=>false);
-  const apiKeyMasked=credentialConfigured?await maskedCredential():'';
+  const credentialFileExists=await Promise.all([CREDENTIAL,LEGACY_CREDENTIAL].map(file=>fs.access(file).then(()=>true).catch(()=>false))).then(results=>results.some(Boolean));
+  const apiKeyMasked=credentialFileExists?await maskedCredential():'';
+  const credentialConfigured=credentialFileExists&&Boolean(apiKeyMasked);
   const profileText=await fs.readFile(PROFILE,'utf8').catch(()=> '');
   const bridgeConfigured=profileText.includes('mcp:')&&profileText.includes('commands:')&&profileText.includes(BRIDGE_COMMAND);
   const serenaReady=bridgeConfigured?null:await probeSerena();
   const pid=ready?await getPid():0;
-  return{tunnelId,ready,running:ready,pid:pid||null,credentialConfigured,serenaReady,bridgeConfigured,hostname:os.hostname(),profile:'remote-mcp',logFile:LOGFILE,setupRequired:!tunnelId||!credentialConfigured,apiKeyMasked};
+  const connectionState=ready?'Connected':reconnecting||reconnectTimer?'Reconnecting':lastTunnelError?'Error':'Disconnected';
+  return{tunnelId,ready,running:ready,connectionState,autoReconnectEnabled,reconnectAttempt,reconnectMaxAttempts:12,lastTunnelError,pid:pid||null,credentialConfigured,serenaReady,bridgeConfigured,hostname:os.hostname(),profile:'remote-mcp',logFile:LOGFILE,setupRequired:!tunnelId||!credentialConfigured,apiKeyMasked};
 }
 async function ensureBridgeProfile(){
   const tunnelId=await getTunnelId();
@@ -360,17 +416,17 @@ const app=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&req.url==='/api/start'){
       if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
-      try{await logEvent('info','Start Tunnel requested');const result=await startTunnel();await logEvent('success',result.alreadyRunning?'Tunnel already running':'Tunnel is ready');return send(res,200,result);}finally{actionBusy=false;}
+      try{autoReconnectEnabled=true;cancelReconnect();await saveReconnectPreference();await logEvent('info','Start Tunnel requested · Auto Reconnect enabled');const result=await startTunnel();await logEvent('success',result.alreadyRunning?'Tunnel already running':'Tunnel is ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
     }
     if(req.method==='POST'&&req.url==='/api/stop'){
       if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
-      try{await logEvent('warning','Stop Tunnel requested');const result=await stopTunnel();await logEvent(result?'success':'error',result?'Tunnel stopped':'Tunnel stop failed');return send(res,200,{ok:result});}finally{actionBusy=false;}
+      try{autoReconnectEnabled=false;cancelReconnect();lastTunnelError='';await saveReconnectPreference();await logEvent('warning','Stop Tunnel requested · Auto Reconnect disabled');const result=await stopTunnel();await logEvent(result?'success':'error',result?'Tunnel stopped':'Tunnel stop failed');return send(res,200,{ok:result,autoReconnectEnabled:false});}finally{actionBusy=false;}
     }
     if(req.method==='POST'&&req.url==='/api/restart'){
       if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
-      try{await logEvent('info','Restart Tunnel requested');await stopTunnel();const result=await startTunnel();await logEvent('success','Tunnel restarted and ready');return send(res,200,result);}finally{actionBusy=false;}
+      try{autoReconnectEnabled=true;cancelReconnect();await saveReconnectPreference();await logEvent('info','Restart Tunnel requested · Auto Reconnect enabled');await stopTunnel();const result=await startTunnel();await logEvent('success','Tunnel restarted and ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
     }
     return send(res,404,{error:'Not found'});
   }catch(e){
@@ -379,6 +435,6 @@ const app=http.createServer(async(req,res)=>{
     return send(res,500,{error:safe});
   }
 });
-app.listen(PORT,HOST,async()=>{await fs.mkdir(STORE,{recursive:true}).catch(()=>{});try{watch(STORE,(_event,file)=>{const name=String(file||'');if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage');else if(name==='activity.jsonl'||name==='tunnel-client.log')pushUpdate('logs')})}catch{}console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT)});
+app.listen(PORT,HOST,async()=>{await fs.mkdir(STORE,{recursive:true}).catch(()=>{});await loadReconnectPreference();try{watch(STORE,(_event,file)=>{const name=String(file||'');if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage');else if(name==='activity.jsonl'||name==='tunnel-client.log')pushUpdate('logs')})}catch{}if(autoReconnectEnabled&&!await probe(TUNNEL_PORT))scheduleReconnect('Dashboard startup detected a disconnected Tunnel');console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT)});
 
 

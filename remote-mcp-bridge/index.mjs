@@ -35,13 +35,39 @@ try {
   if (error?.code !== 'EEXIST') throw error;
 }
 
-// Record tool metadata only. Never store arguments, results, API keys, or user content.
+// Store only minimal, redacted operation metadata for the dashboard. Never store file contents or tool results.
+function buildActivityDetails(name, args) {
+  const input = args?.[0] && typeof args[0] === 'object' ? args[0] : {};
+  const toolName = String(name).split('__').at(-1);
+  const rawPath = input.path || input.file_path || input.relative_path;
+  const filePath = typeof rawPath === 'string' ? rawPath.slice(0, 1200) : '';
+  if (['run_powershell', 'execute_shell_command', 'start_process'].includes(toolName)) {
+    const command = String(input.command || '')
+      .replace(/(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]')
+      .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]')
+      .replace(/((?:--?|\/)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s+)(?:"[^"]*"|'[^']*'|[^\s]+)/gi, '$1[REDACTED]')
+      .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED]')
+      .slice(0, 5000);
+    return { kind: 'command', label: 'คำสั่งที่รัน', command, cwd: String(input.cwd || PROJECT).slice(0, 1200) };
+  }
+  if (['read_file', 'read_multiple_files'].includes(toolName)) {
+    const paths = Array.isArray(input.paths) ? input.paths : [filePath];
+    return { kind: 'file', action: 'read', label: 'อ่านไฟล์', path: paths.filter(Boolean).map(value => String(value).slice(0, 1200)).join('\n') };
+  }
+  if (['write_file', 'create_text_file'].includes(toolName)) return { kind: 'file', action: 'write', label: 'เขียนไฟล์', path: filePath };
+  if (['edit_block', 'replace_content', 'replace_in_files'].includes(toolName)) return { kind: 'file', action: 'edit', label: 'แก้ไขไฟล์', path: filePath || 'ไฟล์ในโปรเจกต์' };
+  if (['list_directory', 'list_dir'].includes(toolName)) return { kind: 'directory', action: 'list', label: 'ดูรายการในโฟลเดอร์', path: filePath || '.' };
+  if (toolName === 'create_directory') return { kind: 'directory', action: 'create', label: 'สร้างโฟลเดอร์', path: filePath };
+  if (toolName === 'move_file') return { kind: 'file', action: 'move', label: 'ย้ายไฟล์', path: String(input.source || '') + '\n-> ' + String(input.destination || '') };
+  return null;
+}
 const registerTool = server.registerTool.bind(server);
 server.registerTool = (name, config, handler) => registerTool(name, config, async (...args) => {
   const started = Date.now();
   const startedAt = new Date().toISOString();
   const callId = randomUUID();
-  const recordActivity = async (status, durationMs = 0) => { try { await fs.mkdir(path.dirname(ACTIVITY_FILE), { recursive: true }); await fs.appendFile(ACTIVITY_FILE, JSON.stringify({ at: new Date().toISOString(), startedAt, callId, tool: name, status, durationMs }) + '\n', 'utf8'); } catch { } };
+  const details = buildActivityDetails(name, args);
+  const recordActivity = async (status, durationMs = 0) => { try { await fs.mkdir(path.dirname(ACTIVITY_FILE), { recursive: true }); await fs.appendFile(ACTIVITY_FILE, JSON.stringify({ at: new Date().toISOString(), startedAt, callId, tool: name, status, durationMs, ...(details ? { details } : {}) }) + '\n', 'utf8'); } catch { } };
   await recordActivity('doing');
   const inputChars = Buffer.byteLength(JSON.stringify(args) || '', 'utf8');
   let outputChars = 0;

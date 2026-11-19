@@ -160,7 +160,7 @@ async function liveLogs(){
   try{
     const raw=await fs.readFile(ACTIVITY_FILE,'utf8'),calls=new Map();
     for(const line of lines(raw).slice(-240)){try{const x=JSON.parse(line);if(!x.tool)continue;const key=x.callId||('legacy-'+x.tool+'-'+x.at);const prior=calls.get(key)||{};calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at});}catch{}}
-    for(const x of calls.values()){const status=x.status||'doing',at=x.startedAt||x.at,startLabel=new Date(at).toLocaleTimeString('th-TH');const detail=status==='doing'?'กำลังทำงาน':status==='error'?'ผิดพลาด':'สำเร็จ';const duration=status==='doing'?'กำลังจับเวลา':(Number(x.durationMs)||0)+' ms';items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':'doing',message:'Tool: '+x.tool+' · เริ่ม '+startLabel+' · '+detail+' · '+duration});}
+    for(const x of calls.values()){const status=x.status||'doing',at=x.startedAt||x.at,startLabel=new Date(at).toLocaleTimeString('th-TH');const detail=status==='doing'?'กำลังทำงาน':status==='error'?'ผิดพลาด':'สำเร็จ';const duration=status==='doing'?'กำลังจับเวลา':(Number(x.durationMs)||0)+' ms';items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':'doing',message:'Tool: '+x.tool+' · เริ่ม '+startLabel+' · '+detail+' · '+duration,details:x.details||null});}
   }catch{}
   try{const raw=await fs.readFile(LOGFILE,'utf8');for(const line of lines(raw.slice(-160000))){try{const x=JSON.parse(line);if(x.msg){const message=String(x.msg);if(/dispatcher forwarded command to MCP server|OnStart hook (executing|executed)|starting control-plane poller|waiting for startup catalog before first control-plane poll/i.test(message))continue;const level=String(x.level||'info').toLowerCase();items.push({at:x.time||new Date().toISOString(),source:'Tunnel Client',category:'tunnel',level,status:stateFor(level),message:message.slice(0,240)});}}catch{}}}catch{}
   if(actionBusy)items.push({at:currentActivity.at,source:'Dashboard',category:'dashboard',level:'info',status:currentActivity.state,message:currentActivity.message});
@@ -174,6 +174,11 @@ async function usageSummary(){
     rows=raw.replaceAll(String.fromCharCode(92)+'n',String.fromCharCode(10)).split(String.fromCharCode(10)).filter(Boolean).slice(-10000).map(line=>{try{return JSON.parse(line)}catch{return null}}).filter(Boolean);
   }catch{}
   const recent=rows.filter(x=>Number.isFinite(Date.parse(x.at)));
+  // Rolling output throughput: estimated output tokens completed in the last 60 seconds / 60 wall-clock seconds.
+  // Do not divide by summed tool durations: parallel tool calls would inflate the denominator.
+  const speedRows=recent.filter(x=>Date.parse(x.at)>=now-60_000);
+  const speedOutputTokens=speedRows.reduce((n,x)=>n+Math.max(0,Number(x.outputTokensEstimate)||0),0);
+  const outputTokPerSec=Math.round((speedOutputTokens/60)*10)/10;
   const today=recent.filter(x=>localDay(x.at)===day);
   const lastSecond=recent.filter(x=>Date.parse(x.at)>=second);
   const last15Seconds=recent.filter(x=>Date.parse(x.at)>=now-15_000);
@@ -223,7 +228,7 @@ const secondBuckets=Array.from({length:10},(_,i)=>({millisecond:new Date(second+
     lastHour:lastHour.length,
     successToday:today.length-errors,
     errorsToday:errors,
-    inputTokensToday,outputTokensToday,tokensToday,tokenEstimate:true,contextAvailable:true,contextUsed:Number(sessionUsage.totalTokens)||0,contextLimit:132000,contextBasis:'current_mcp_session_estimate',sessionStartedAt:sessionUsage.startedAt||null,contextNote:'ประมาณการ Token จากการใช้งาน MCP Bridge วันนี้ เทียบกับงบอ้างอิง 132K (ไม่ใช่ค่า Context จริงจาก ChatGPT)' ,
+    inputTokensToday,outputTokensToday,tokensToday,tokenEstimate:true,outputTokPerSec,outputTokPerSecSamples:speedRows.length,outputTokPerSecWindowSeconds:60,outputTokPerSecBasis:'rolling_60s_estimated_output_tokens_divided_by_60s_wall_clock',contextAvailable:true,contextUsed:Number(sessionUsage.totalTokens)||0,contextLimit:132000,contextBasis:'current_mcp_session_estimate',sessionStartedAt:sessionUsage.startedAt||null,contextNote:'ประมาณการ Token สะสมใน MCP Bridge session นี้ เทียบกับงบอ้างอิง 132K (ไม่ใช่ Context จริงของ ChatGPT)' ,
     avgDurationMs:durations.length?Math.round(durations.reduce((a,b)=>a+b,0)/durations.length):0,
     topTools,
     buckets,

@@ -10,6 +10,7 @@ const ROOT=path.dirname(fileURLToPath(import.meta.url));
 const HOST='127.0.0.1',PORT=3211,TUNNEL_PORT=25836;
 const PROFILE=path.join(process.env.APPDATA||'','tunnel-client','remote-mcp.yaml');
 const EXE=path.join(process.env.APPDATA||'','MCPAIPluginTunnelManagerFlutter','bin','tunnel-client.exe');
+const BUNDLED_TUNNEL=path.join(ROOT,'remote-mcp-bridge','vendor','tunnel-client','tunnel-client.exe');
 const STORE=path.join(process.env.APPDATA||'','TunnelDashboard');
 const CREDENTIAL=path.join(STORE,'api-key.dpapi');
 const PIDFILE=path.join(STORE,'tunnel-client.pid');
@@ -24,6 +25,7 @@ const BRIDGE_COMMAND=BRIDGE_LAUNCHER.replace(/\\/g,'/');
 
 let busy=false;
 let actionBusy=false;
+let credentialMaskCache='',credentialMaskLoaded=false;
 const sseClients=new Set();
 let currentActivity={state:'waiting',message:'Dashboard started; waiting for activity',at:new Date().toISOString()};
 function pushUpdate(kind='logs'){const nl=String.fromCharCode(10),payload='event: update'+nl+'data: '+JSON.stringify({kind,at:new Date().toISOString()})+nl+nl;for(const client of sseClients){try{client.write(payload)}catch{sseClients.delete(client)}}}
@@ -42,10 +44,10 @@ async function readBody(req){
   return JSON.parse(raw||'{}');
 }
 async function getTunnelId(){
-  const t=await fs.readFile(PROFILE,'utf8');
-  const m=t.match(/^\s*tunnel_id\s*:\s*["']?([^"'\r\n#]+)["']?\s*(?:#.*)?$/m);
-  if(!m)throw Error('à¹„à¸¡à¹ˆà¸žà¸š Tunnel ID à¹ƒà¸™ Profile');
-  return m[1].trim();
+  let t='';
+  try{t=await fs.readFile(PROFILE,'utf8')}catch(error){if(error?.code==='ENOENT')return '';throw error;}
+  const nl=String.fromCharCode(10),line=t.split(nl).map(x=>x.replaceAll(String.fromCharCode(13),'')).find(x=>x.trimStart().startsWith('tunnel_id:'));
+  return line?line.slice(line.indexOf(':')+1).trim().replaceAll('"','').replaceAll("'",''):'';
 }
 async function probe(port,route='/readyz'){
   try{
@@ -89,6 +91,13 @@ async function decryptKey(){
     stdio:['ignore','pipe','pipe']
   }).trim();
 }
+
+async function maskedCredential(){
+  if(credentialMaskLoaded)return credentialMaskCache;
+  credentialMaskLoaded=true;
+  try{const key=await decryptKey();credentialMaskCache=key.length>8?key.slice(0,3)+'...'+key.slice(-4):'••••';}catch{credentialMaskCache='••••';}
+  return credentialMaskCache;
+}
 async function stopTunnel(){
   await logEvent('info','Stopping Tunnel Client process');
   const pid=await getPid();
@@ -110,7 +119,16 @@ async function stopTunnel(){
   }
   return !(await probe(TUNNEL_PORT));
 }
+async function ensureTunnelClientInstalled(){
+  await fs.mkdir(path.dirname(EXE),{recursive:true});
+  try{await fs.access(EXE);return{existing:true};}catch{}
+  await fs.access(BUNDLED_TUNNEL).catch(()=>{throw Error('Bundled Tunnel Client executable is missing from this download');});
+  await fs.copyFile(BUNDLED_TUNNEL,EXE);
+  return{installed:true};
+}
+
 async function startTunnel(){
+  await ensureTunnelClientInstalled();
   await logEvent('info','Start requested · checking local Tunnel Client port');
   if(await probe(TUNNEL_PORT)){await logEvent('info','Tunnel Client already listening; no new process created');return{ok:true,alreadyRunning:true};}
   if(busy)throw Error('à¸à¸³à¸¥à¸±à¸‡à¸”à¸³à¹€à¸™à¸´à¸™à¸à¸²à¸£à¸­à¸¢à¸¹à¹ˆ');
@@ -263,38 +281,54 @@ async function status(){
   const tunnelId=await getTunnelId();
   const ready=await probe(TUNNEL_PORT);
   const credentialConfigured=await fs.access(CREDENTIAL).then(()=>true).catch(()=>false);
-  const profileText=await fs.readFile(PROFILE,'utf8');
-  const bridgeConfigured=/mcp:\s*commands:/m.test(profileText)&&profileText.includes(BRIDGE_COMMAND);
+  const apiKeyMasked=credentialConfigured?await maskedCredential():'';
+  const profileText=await fs.readFile(PROFILE,'utf8').catch(()=> '');
+  const bridgeConfigured=profileText.includes('mcp:')&&profileText.includes('commands:')&&profileText.includes(BRIDGE_COMMAND);
   const serenaReady=bridgeConfigured?null:await probeSerena();
   const pid=ready?await getPid():0;
-  return{tunnelId,ready,running:ready,pid:pid||null,credentialConfigured,serenaReady,bridgeConfigured,hostname:os.hostname(),profile:'remote-mcp',logFile:LOGFILE};
+  return{tunnelId,ready,running:ready,pid:pid||null,credentialConfigured,serenaReady,bridgeConfigured,hostname:os.hostname(),profile:'remote-mcp',logFile:LOGFILE,setupRequired:!tunnelId||!credentialConfigured,apiKeyMasked};
 }
 async function ensureBridgeProfile(){
-  const original=await fs.readFile(PROFILE,'utf8');
-  const expected=BRIDGE_COMMAND;
-  if(original.includes(expected)&&/mcp:\s*commands:/m.test(original))return{unchanged:true};
-  const match=/^mcp:\s*[\s\S]*$/m.exec(original);
-  if(!match)throw Error('à¹„à¸¡à¹ˆà¸žà¸šà¸ªà¹ˆà¸§à¸™ mcp à¹ƒà¸™ Tunnel Profile');
-  const backup=PROFILE+'.bak-bridge-'+new Date().toISOString().replace(/[:.]/g,'-');
-  await fs.copyFile(PROFILE,backup);
-  const block='mcp:\n  commands:\n    - channel: main\n      command: '+JSON.stringify(expected)+'\n';
-  const updated=original.slice(0,match.index)+block;
+  const tunnelId=await getTunnelId();
+  if(!tunnelId)throw Error('Save your Tunnel ID before starting the Tunnel Client');
+  const original=await fs.readFile(PROFILE,'utf8').catch(error=>{if(error?.code==='ENOENT')return '';throw error;});
+  const expected=BRIDGE_COMMAND,nl=String.fromCharCode(10);
+  if(original.includes(expected)&&original.includes('mcp:')&&original.includes('commands:'))return{unchanged:true};
+  const block=['mcp:','  commands:','    - channel: main','      command: '+JSON.stringify(expected)].join(nl)+nl;
+  let updated;
+  if(original){
+    const index=original.indexOf('mcp:');
+    if(index>=0){const backup=PROFILE+'.bak-bridge-'+new Date().toISOString().replaceAll(':','-').replaceAll('.','-');await fs.copyFile(PROFILE,backup);updated=original.slice(0,index)+block;}
+    else updated=original.trimEnd()+nl+block;
+  }else{
+    updated=['config_version: 1','control_plane:','  base_url: "https://api.openai.com"','  tunnel_id: '+JSON.stringify(tunnelId),'  api_key: ""','health:','  listen_addr: "127.0.0.1:25836"','admin_ui:','  open_browser: false','log:','  level: info','  format: json'].join(nl)+nl+block;
+  }
+  await fs.mkdir(path.dirname(PROFILE),{recursive:true});
   const tmp=PROFILE+'.tmp-'+process.pid;
-  await fs.writeFile(tmp,updated,{encoding:'utf8',flag:'wx'});
+  await fs.writeFile(tmp,updated,{encoding:'utf8',flag:'w'});
   await fs.rename(tmp,PROFILE);
-  return{backup:path.basename(backup)};
+  return{created:!original,updated:true};
 }
 async function saveId(id){
-  const original=await fs.readFile(PROFILE,'utf8'),current=await getTunnelId();
+  const original=await fs.readFile(PROFILE,'utf8').catch(error=>{if(error?.code==='ENOENT')return '';throw error;});
+  const current=await getTunnelId();
   if(current===id)return{ok:true,unchanged:true,tunnelId:current};
-  const backup=PROFILE+'.bak-'+new Date().toISOString().replace(/[:.]/g,'-');
-  await fs.copyFile(PROFILE,backup);
-  const updated=original.replace(/^(\s*tunnel_id\s*:\s*)["']?[^"'\r\n#]+["']?(\s*(?:#.*)?)$/m,(_a,b,aft)=>b+JSON.stringify(id)+aft);
-  if(updated===original)throw Error('à¹à¸à¹‰à¹„à¸‚ Tunnel ID à¹„à¸¡à¹ˆà¸ªà¸³à¹€à¸£à¹‡à¸ˆ');
+  await fs.mkdir(path.dirname(PROFILE),{recursive:true});
+  const nl=String.fromCharCode(10);let updated;
+  if(!original){
+    updated=['config_version: 1','control_plane:','  base_url: "https://api.openai.com"','  tunnel_id: '+JSON.stringify(id),'  api_key: ""','health:','  listen_addr: "127.0.0.1:25836"','admin_ui:','  open_browser: false','log:','  level: info','  format: json'].join(nl)+nl;
+  }else{
+    const backup=PROFILE+'.bak-'+new Date().toISOString().replaceAll(':','-').replaceAll('.','-');
+    await fs.copyFile(PROFILE,backup);
+    const lines=original.split(nl);let index=lines.findIndex(x=>x.trimStart().startsWith('tunnel_id:'));
+    if(index>=0)lines[index]=lines[index].slice(0,lines[index].indexOf(':')+1)+' '+JSON.stringify(id);
+    else{const base=lines.findIndex(x=>x.trimStart().startsWith('base_url:'));if(base<0)throw Error('Could not find control_plane.base_url in Tunnel profile');lines.splice(base+1,0,'  tunnel_id: '+JSON.stringify(id));}
+    updated=lines.join(nl);
+  }
   const tmp=PROFILE+'.tmp-'+process.pid;
-  await fs.writeFile(tmp,updated,{encoding:'utf8',flag:'wx'});
+  await fs.writeFile(tmp,updated,{encoding:'utf8',flag:'w'});
   await fs.rename(tmp,PROFILE);
-  return{ok:true,tunnelId:id,backup:path.basename(backup)};
+  return{ok:true,tunnelId:id,created:!original};
 }
 const app=http.createServer(async(req,res)=>{
   if(!allowed(req))return send(res,403,{error:'Local access only'});
@@ -315,7 +349,8 @@ const app=http.createServer(async(req,res)=>{
       const b=await readBody(req),key=String(b.apiKey||'').trim();
       if(key.length<20||key.length>4096)return send(res,400,{error:'API Key à¹„à¸¡à¹ˆà¸–à¸¹à¸à¸•à¹‰à¸­à¸‡'});
       await encryptKey(key);
-      return send(res,200,{ok:true,credentialConfigured:true});
+      credentialMaskCache=key.length>8?key.slice(0,3)+'...'+key.slice(-4):'••••';credentialMaskLoaded=true;
+      return send(res,200,{ok:true,credentialConfigured:true,apiKeyMasked:credentialMaskCache});
     }
     if(req.method==='POST'&&req.url==='/api/tunnel-id'){
       const b=await readBody(req),id=String(b.tunnelId||'').trim();

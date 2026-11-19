@@ -263,6 +263,11 @@ body[data-theme="light"] .log-window{background:#111915!important;color:#d7e5da!
 .log-row.terminal-line{display:block;border:0;padding:0;margin:0}
 .log-command-entry{padding:7px 0;border-bottom:1px solid #ffffff12}
 .log-detail-meta{font:10px/1.5 Consolas,"Cascadia Code",monospace;color:#9eb2a4;overflow-wrap:anywhere;margin:2px 0 7px}
+.platform-link{display:inline-flex;align-items:center;gap:5px;margin:6px 0 10px;color:#72aef0;font-size:12px;font-weight:600;text-decoration:none}.platform-link:hover{text-decoration:underline}body[data-theme="light"] .platform-link{color:#175cd3}
+/* Live Log replaces the chart as the primary Usage view */
+.primary-live-log{margin:18px 0 20px;min-width:0}
+.primary-live-log .log-window{height:clamp(320px,50vh,680px);max-height:680px}
+.usage-bottom-grid{grid-template-columns:1fr}
 </style>
 </head>
 <body>
@@ -295,15 +300,15 @@ body[data-theme="light"] .log-window{background:#111915!important;color:#d7e5da!
   <div class="settings-grid">
   <section class="card">
    <div class="section-heading"><div class="section-icon" aria-hidden="true">⌁</div><div><h2>ตั้งค่า Tunnel ID</h2><div class="help">เปลี่ยนรหัส Tunnel ที่ต้องการใช้งาน</div></div></div>
-   <label for="tunnelId">Tunnel ID</label>
+   <label for="tunnelId">Tunnel ID</label><a class="platform-link" href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer">Open Tunnel settings ↗</a>
    <div class="field-row"><input id="tunnelId" placeholder="tunnel_..." autocomplete="off" spellcheck="false"><button class="btn-secondary" id="saveId">บันทึก ID</button></div>
    <p class="help">หลังบันทึกแล้ว กด “เริ่มใหม่” เพื่อให้ Tunnel โหลดค่าใหม่</p>
   </section>
   <section class="card">
    <div class="section-heading"><div class="section-icon" aria-hidden="true">♢</div><div><h2>ตั้งค่า API Key</h2><div class="help">จัดเก็บคีย์อย่างปลอดภัยในเครื่องนี้</div></div></div>
-   <label for="apiKey">OpenAI API Key</label>
-   <input id="apiKey" type="password" autocomplete="new-password" placeholder="วาง API Key ใหม่ที่นี่">
-   <div class="key-actions"><button class="btn-primary" id="saveKey">บันทึก API Key</button><span class="help" id="keyHelp">เข้ารหัสด้วย Windows DPAPI และล้างช่องหลังบันทึก</span></div>
+   <label for="apiKey">OpenAI API Key</label><a class="platform-link" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Open API Keys ↗</a>
+   <input id="apiKey" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="วาง API Key ใหม่ที่นี่">
+   <div class="key-actions"><button class="btn-primary" id="saveKey">บันทึก API Key</button><span class="help" id="keyHelp">เข้ารหัสด้วย Windows DPAPI · แสดงคีย์แบบปกปิดบางส่วนหลังบันทึก</span></div>
   </section>
  </div>
  <details><summary>การจัดการขั้นสูง · Tunnel Client UI</summary><div class="help" style="margin-top:10px">หน้าจัดการภายในของ Tunnel Client สำหรับตรวจสอบรายละเอียดเพิ่มเติม</div><iframe src="http://127.0.0.1:25836/ui" title="Tunnel Client Admin UI" loading="lazy"></iframe></details>
@@ -320,13 +325,10 @@ body[data-theme="light"] .log-window{background:#111915!important;color:#d7e5da!
    <div class="usage-stat"><div class="usage-label">สำเร็จวันนี้</div><div class="usage-number" id="usageSuccess">0</div></div>
    <div class="usage-stat"><div class="usage-label">ผิดพลาดวันนี้</div><div class="usage-number" id="usageErrors">0</div></div>
   </div>
-   <div class="usage-head"><strong style="font-size:13px;color:#40536d" id="chartHeading">จำนวนการเรียกใช้ · 1 ชั่วโมงล่าสุด</strong><div class="chart-tools"><select id="chartWindow" aria-label="ความละเอียดของข้อมูล"><option value="hour" selected>1m</option><option value="10m">10m</option><option value="5m">5m</option><option value="30s">30s</option><option value="15s">15s</option><option value="5s">5s</option></select><select id="chartType" aria-label="รูปแบบกราฟ"><option value="bar">แท่ง</option><option value="line" selected>เส้น</option><option value="area">พื้นที่</option></select><span class="help" id="usageAvg">เวลาเฉลี่ย -</span></div></div>
-  <div class="chart-frame"><canvas class="usage-canvas" id="usageCanvas" height="250" aria-label="กราฟจำนวนการเรียกใช้ใน 1 ชั่วโมงล่าสุด"></canvas><div class="chart-tooltip" id="usageChartTooltip" hidden></div></div>
+  <div class="live-log-panel primary-live-log" aria-labelledby="logsTitle"><div class="usage-head"><div class="section-heading" style="margin-bottom:12px"><div class="section-icon" aria-hidden="true">≋</div><div><h2 id="logsTitle">Live Log</h2><div class="help">สถานะงานแบบทันที: กำลังทำ · รอ · เสร็จ · ผิดพลาด</div></div></div><div class="log-filters"><select id="logCategory" aria-label="หมวดหมู่ Log"><option value="all">ทุกหมวดหมู่</option><option value="dashboard">Dashboard</option><option value="tunnel">Tunnel Client</option><option value="mcp">MCP Tools</option></select><select id="logStatus" aria-label="สถานะ Log"><option value="all">ทุกสถานะ</option><option value="doing">กำลังทำ</option><option value="waiting">รอ</option><option value="done">เสร็จแล้ว</option><option value="error">ผิดพลาด</option></select></div></div><div class="log-window" id="liveLog" role="log" aria-live="polite"><div class="log-empty">กำลังรอเหตุการณ์…</div></div><div class="usage-foot"><span class="help">แยกหมวดหมู่และสถานะได้ · รับเหตุการณ์แบบ Push ไม่ต้องรอรอบ Polling</span><span class="help" id="logUpdated">—</span></div></div>
   <div class="token-grid"><div class="token-stat"><strong id="usageTokens">—</strong><span>Token ประเมินรวมวันนี้</span></div><div class="token-stat"><strong id="usageInputTokens">—</strong><span>Input Token ประเมิน</span></div><div class="token-stat"><strong id="usageOutputTokens">—</strong><span>Output Token ประเมิน</span></div><div class="token-stat token-speed"><strong id="usageTokSpeed">—</strong><span>ความเร็ว Output · Tok/sec (เฉลี่ย 60 วินาที)</span></div></div>
   <div class="ctx-note" id="ctxNote"><div class="ctx-head"><strong>Context Budget (ประมาณการสะสมใน Session นี้)</strong><div style="display:flex;align-items:center;gap:10px"><strong id="ctxValue">0 / 132,000 tokens · 0%</strong><button class="btn-secondary" id="resetContext" type="button">Reset chat</button></div></div><div class="ctx-progress"><span id="ctxBar"></span></div><div class="help" id="ctxFoot">เป็นค่าประมาณจากข้อมูล MCP Bridge ไม่ใช่ Context จริงของ ChatGPT</div></div>
-<div class="usage-bottom-grid"><div class="live-log-panel" aria-labelledby="logsTitle"><div class="usage-head"><div class="section-heading" style="margin-bottom:12px"><div class="section-icon" aria-hidden="true">≋</div><div><h2 id="logsTitle">Live Log</h2><div class="help">สถานะงานแบบทันที: กำลังทำ · รอ · เสร็จ · ผิดพลาด</div></div></div><div class="log-filters"><select id="logCategory" aria-label="หมวดหมู่ Log"><option value="all">ทุกหมวดหมู่</option><option value="dashboard">Dashboard</option><option value="tunnel">Tunnel Client</option><option value="mcp">MCP Tools</option></select><select id="logStatus" aria-label="สถานะ Log"><option value="all">ทุกสถานะ</option><option value="doing">กำลังทำ</option><option value="waiting">รอ</option><option value="done">เสร็จแล้ว</option><option value="error">ผิดพลาด</option></select></div></div><div class="log-window" id="liveLog" role="log" aria-live="polite"><div class="log-empty">กำลังรอเหตุการณ์…</div></div><div class="usage-foot"><span class="help">แยกหมวดหมู่และสถานะได้ · รับเหตุการณ์แบบ Push ไม่ต้องรอรอบ Polling</span><span class="help" id="logUpdated">—</span></div></div>
-
-  <div class="usage-tools-panel"><strong style="font-size:13px;color:#40536d">เครื่องมือที่ใช้บ่อย</strong><div class="usage-list" id="usageTop"><div class="usage-empty">ยังไม่มีข้อมูลการเรียกใช้</div></div></div>
+<div class="usage-bottom-grid"><div class="usage-tools-panel"><strong style="font-size:13px;color:#40536d">เครื่องมือที่ใช้บ่อย</strong><div class="usage-list" id="usageTop"><div class="usage-empty">ยังไม่มีข้อมูลการเรียกใช้</div></div></div>
   </div>
   <div class="usage-foot"><span class="help">Token เป็นค่าประเมินจากขนาดข้อมูลเข้า/ออกของ MCP (ไม่ใช่ Token จริงของโมเดล) โดยไม่บันทึกเนื้อหาคำสั่ง</span><span class="help" id="usageUpdated">กำลังเชื่อมต่อ Usage API…</span></div>
  </section>
@@ -340,13 +342,15 @@ const $=s=>document.querySelector(s);let busy=false;
 function notice(t,ok=true){const n=$('#notice');n.textContent=t;n.className=ok?'notice-ok':'notice-err';}
 async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'เกิดข้อผิดพลาด');return d;}
 function metric(id,text,ok){const e=$(id);e.textContent=text;e.className='tile-value '+(ok?'good':'bad');}
-async function load(){try{const d=await api('/api/status');$('#desktopName').textContent=d.hostname||'Desktop';const ready=!!d.ready;$('#dot').className='status-orb '+(ready?'good':'bad');$('#stateTitle').textContent=ready?'Tunnel พร้อมใช้งาน':'Tunnel ยังไม่ทำงาน';$('#stateDesc').textContent=ready?'ระบบเชื่อมต่อพร้อมแล้ว':'ตรวจสอบการตั้งค่า หรือกดเริ่มทำงาน';$('#tunnelState').textContent=ready?'ทำงานปกติ':'หยุดอยู่';$('#tunnelState').className='tile-value '+(ready?'good':'bad');metric('#credentialState',d.credentialConfigured?'บันทึกแล้ว':'ยังไม่มีคีย์',d.credentialConfigured);$('#pidState').textContent=d.pid||'—';if(document.activeElement!==$('#tunnelId'))$('#tunnelId').value=d.tunnelId||'';$('#lastCheck').textContent='ตรวจล่าสุด '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#stateTitle').textContent='ติดต่อ Dashboard ไม่ได้';$('#stateDesc').textContent=e.message;$('#dot').className='status-orb bad';}}
+async function load(){try{const d=await api('/api/status');$('#desktopName').textContent=d.hostname||'Desktop';const ready=!!d.ready;$('#dot').className='status-orb '+(ready?'good':'bad');$('#stateTitle').textContent=ready?'Tunnel พร้อมใช้งาน':'Tunnel ยังไม่ทำงาน';$('#stateDesc').textContent=ready?'ระบบเชื่อมต่อพร้อมแล้ว':'ตรวจสอบการตั้งค่า หรือกดเริ่มทำงาน';$('#tunnelState').textContent=ready?'ทำงานปกติ':'หยุดอยู่';$('#tunnelState').className='tile-value '+(ready?'good':'bad');metric('#credentialState',d.credentialConfigured?'บันทึกแล้ว':'ยังไม่มีคีย์',d.credentialConfigured);if(d.apiKeyMasked&&document.activeElement!==$('#apiKey')){$('#apiKey').value=d.apiKeyMasked;$('#apiKey').dataset.masked='true';}$('#pidState').textContent=d.pid||'—';if(document.activeElement!==$('#tunnelId'))$('#tunnelId').value=d.tunnelId||'';$('#lastCheck').textContent='ตรวจล่าสุด '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#stateTitle').textContent='ติดต่อ Dashboard ไม่ได้';$('#stateDesc').textContent=e.message;$('#dot').className='status-orb bad';}}
 async function action(id,url,label){if(busy)return;busy=true;['#start','#restart','#stop'].forEach(x=>$(x).disabled=true);try{await api(url,{});notice(label);await load();}catch(e){notice(e.message,false);}finally{busy=false;['#start','#restart','#stop'].forEach(x=>$(x).disabled=false);}}
 $('#start').onclick=()=>action('#start','/api/start','ส่งคำสั่งเริ่ม Tunnel แล้ว');
 $('#restart').onclick=()=>action('#restart','/api/restart','ส่งคำสั่งเริ่ม Tunnel ใหม่แล้ว');
 $('#stop').onclick=()=>action('#stop','/api/stop','ส่งคำสั่งหยุด Tunnel แล้ว');
 $('#saveId').onclick=async()=>{const id=$('#tunnelId').value.trim();if(!/^tunnel_[A-Za-z0-9_-]{8,120}$/.test(id)){notice('รูปแบบ Tunnel ID ไม่ถูกต้อง',false);return;}$('#saveId').disabled=true;try{await api('/api/tunnel-id',{tunnelId:id});notice('บันทึก Tunnel ID แล้ว อย่าลืมกดเริ่มใหม่');await load();}catch(e){notice(e.message,false);}finally{$('#saveId').disabled=false;}};
-$('#saveKey').onclick=async()=>{const key=$('#apiKey').value.trim();if(key.length<20){notice('กรุณาใส่ API Key ให้ครบถ้วน',false);return;}$('#saveKey').disabled=true;try{await api('/api/credential',{apiKey:key});$('#apiKey').value='';notice('บันทึก API Key แบบเข้ารหัสแล้ว');await load();}catch(e){notice(e.message,false);}finally{$('#saveKey').disabled=false;}};
+$('#saveKey').onclick=async()=>{const input=$('#apiKey');const key=input.value.trim();if(input.dataset.masked==='true'){notice('Enter a new API Key to replace the saved one.',false);return;}if(key.length<20){notice('API Key looks too short.',false);return;}$('#saveKey').disabled=true;try{await api('/api/credential',{apiKey:key});input.value=key.length>8?key.slice(0,3)+'...'+key.slice(-4):'••••';input.dataset.masked='true';notice('API Key saved securely. The field now shows a masked preview.');await load();}catch(e){notice(e.message,false);}finally{$('#saveKey').disabled=false;}};
+$('#apiKey').addEventListener('focus',()=>{const input=$('#apiKey');if(input.dataset.masked==='true'){input.value='';delete input.dataset.masked;input.placeholder='Enter a new OpenAI API Key';}});
+$('#apiKey').addEventListener('input',()=>{delete $('#apiKey').dataset.masked;});
 async function loadUsage(){
  try{
   const d=await api('/api/usage');
@@ -363,17 +367,6 @@ async function loadUsage(){
   $('#ctxValue').textContent=used.toLocaleString('th-TH')+' / 132,000 tokens · '+pct.toFixed(1)+'%';
   $('#ctxBar').style.width=pct+'%';
   $('#ctxFoot').textContent='นับสะสมตั้งแต่เริ่ม MCP Bridge Session · เป็นค่าประมาณจากขนาดข้อมูล ไม่ใช่ Context จริงของ ChatGPT';
-  lastUsageBucketsHour=d.chartBuckets?.hour||d.buckets||[];
-  const groupBuckets=(source,size)=>{const input=Array.isArray(source)?source:[];const out=[];for(let i=0;i<input.length;i+=size){out.push({count:input.slice(i,i+size).reduce((sum,item)=>sum+(Number(item?.count)||0),0)});}return out;};
-  lastUsageBucketsMinute=d.chartBuckets?.minute||d.minuteBuckets||[];
-  lastUsageBucketsSecond=d.secondBuckets||[];
-  lastUsageBuckets15=d.chartBuckets?.["15s"]||groupBuckets(lastUsageBucketsMinute,15);
-  lastUsageBuckets30=d.chartBuckets?.["30s"]||groupBuckets(lastUsageBucketsMinute,30);
-  lastUsageBuckets5=d.chartBuckets?.["5s"]||d.fiveSecondBuckets||[];
-  lastUsageBuckets5m=d.chartBuckets?.["5m"]||groupBuckets(lastUsageBucketsHour,5);
-  lastUsageBuckets10m=d.chartBuckets?.["10m"]||groupBuckets(lastUsageBucketsHour,10);
-  const period=$("#chartWindow").value;
-  drawUsageChart(period==="10m"?lastUsageBuckets10m:period==="5m"?lastUsageBuckets5m:period==="15s"?lastUsageBuckets15:period==="30s"?lastUsageBuckets30:period==="5s"?lastUsageBuckets5:lastUsageBucketsHour);
   const top=$('#usageTop');top.replaceChildren();
   if(!(d.topTools||[]).length){const empty=document.createElement('div');empty.className='usage-empty';empty.textContent='ยังไม่มีข้อมูลการเรียกใช้';top.appendChild(empty);}
   else for(const item of d.topTools){const row=document.createElement('div');row.className='usage-tool';const name=document.createElement('span');name.className='usage-tool-name';name.textContent=item.tool;const count=document.createElement('span');count.className='usage-tool-count';count.textContent=item.count+' ครั้ง';row.append(name,count);top.appendChild(row);}
@@ -420,7 +413,7 @@ function drawUsageChart(buckets){
   canvas.onmouseleave=()=>{tip.hidden=true;};
  }
 }function updateUsagePeriodCount(){const count=(window.usagePeriodCounts||{}).hour||0;$("#usageAvgTop").textContent=count.toLocaleString("th-TH")+" ครั้ง";}
-$("#chartType").onchange=()=>drawUsageChart(lastUsageBuckets);window.addEventListener("resize",()=>{if(document.querySelector("#page-usage")?.classList.contains("active"))drawUsageChart(lastUsageBuckets);});$("#chartWindow").onchange=()=>{const period=$("#chartWindow").value;$("#chartHeading").textContent="จำนวนการเรียกใช้ · 1 ชั่วโมงล่าสุด";updateUsagePeriodCount();drawUsageChart(period==="10m"?lastUsageBuckets10m:period==="5m"?lastUsageBuckets5m:period==="15s"?lastUsageBuckets15:period==="30s"?lastUsageBuckets30:period==="5s"?lastUsageBuckets5:lastUsageBucketsHour);};
+
 let cachedLogs=[];
 const statusText={doing:'กำลังทำ',waiting:'รอ',done:'เสร็จแล้ว',error:'ผิดพลาด'};
 async function loadLogs(){try{const d=await api('/api/logs');cachedLogs=d.items||[];renderLogs();$('#logUpdated').textContent='อัปเดต '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#logUpdated').textContent='Log API: '+e.message;}}
@@ -433,11 +426,10 @@ function renderLogs(){
   const details=item.details;
   const row=document.createElement('section');row.className='log-command-entry';
   const panel=document.createElement('div');panel.className='log-details';
-  const label=document.createElement('div');label.className='log-detail-label';label.textContent=details.label||'คำสั่งที่รัน';
-  const meta=document.createElement('div');meta.className='log-detail-meta';meta.textContent=item.message||'';
+  const meta=document.createElement('div');meta.className='log-detail-meta';meta.textContent=[details.label||'คำสั่งที่รัน',item.message||''].filter(Boolean).join(' ');
   const value=document.createElement('pre');value.className='log-detail-value';
   value.textContent=details.kind==='command'?(details.command||''):(details.path||'');
-  panel.append(label,meta,value);
+  panel.append(meta,value);
   if(details.cwd){const location=document.createElement('div');location.className='log-detail-location';location.textContent='ตำแหน่งทำงาน: '+details.cwd;panel.append(location);}
   row.append(panel);box.append(row);
  }

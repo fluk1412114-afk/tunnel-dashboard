@@ -149,7 +149,7 @@ footer{color:#777}
 .nav-chip.active{background:#343434;color:#f1f1f1;border-color:#454545;box-shadow:none}
 .page-panel.active{gap:14px}
 .live-pill{background:#20382b;color:#7fdda7;border-radius:6px;padding:6px 9px}
-.live-pill:before{background:#42c982;box-shadow:0 0 0 3px #42c98220}
+.live-pill:before{background:#98a2b3;box-shadow:0 0 0 3px #98a2b320}.live-pill.is-live:before{background:#42c982;box-shadow:0 0 0 3px #42c98220;animation:livePulse 1.8s ease-out infinite}.live-pill.is-connecting:before{background:#f5b942;box-shadow:0 0 0 3px #f5b94220}.live-pill.is-offline:before{background:#f97066;box-shadow:0 0 0 3px #f9706620}@keyframes livePulse{0%{box-shadow:0 0 0 0 #42c98255}70%{box-shadow:0 0 0 5px #42c98200}100%{box-shadow:0 0 0 0 #42c98200}}
 .usage-grid{gap:8px}
 .usage-stat,.token-stat{background:#242424;border:1px solid #393939;border-radius:9px}
 .usage-label,.token-stat span{color:#999}
@@ -283,7 +283,7 @@ body[data-theme="light"] .ctx-note .help{color:#596579!important}
 <section class="card" aria-labelledby="usageTitle">
   <div class="usage-head">
    <div class="section-heading" style="margin-bottom:0"><div class="section-icon" aria-hidden="true">▥</div><div><h2 id="usageTitle">Usage Monitor</h2><div class="help">สถิติการเรียกใช้เครื่องมือ Remote จริงจาก Bridge</div></div></div>
-   <span class="live-pill">LIVE · อัปเดตทุก 2 วินาที</span>
+   <span class="live-pill is-connecting" id="usageLiveIndicator" role="status" aria-label="Live">Live</span>
   </div>
   <div class="usage-grid">
    <div class="usage-stat"><div class="usage-label">เรียกใช้วันนี้</div><div class="usage-number" id="usageTotal">0</div></div>
@@ -382,7 +382,7 @@ const statusText={doing:'กำลังทำ',waiting:'รอ',done:'เสร
 async function loadLogs(){try{const d=await api('/api/logs');cachedLogs=d.items||[];renderLogs();$('#logUpdated').textContent='อัปเดต '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#logUpdated').textContent='Log API: '+e.message;}}
 function renderLogs(){const box=$('#liveLog'),category=$('#logCategory').value,status=$('#logStatus').value;box.replaceChildren();const filtered=cachedLogs.filter(x=>(category==='all'||x.category===category)&&(status==='all'||(x.status||'doing')===status));if(!filtered.length){const empty=document.createElement('div');empty.className='log-empty';empty.textContent='ไม่มีรายการในหมวดหมู่/สถานะนี้';box.appendChild(empty);return;}for(const item of filtered){const row=document.createElement('div');row.className='log-row';const time=document.createElement('span');time.className='log-time';time.textContent=new Date(item.at).toLocaleTimeString('th-TH');const source=document.createElement('span');source.className='log-source';source.textContent=item.source||'System';const state=item.status||((item.level==='error')?'error':item.level==='success'?'done':'doing');const badge=document.createElement('span');badge.className='log-status '+state;badge.textContent=statusText[state]||'กำลังทำ';const message=document.createElement('span');message.className='log-message';message.textContent=item.message||'';row.append(time,source,badge,message);box.appendChild(row);}}
 $('#logCategory').onchange=renderLogs;$('#logStatus').onchange=renderLogs;
-const live=new EventSource('/api/log-stream');live.addEventListener('update',event=>{let data={};try{data=JSON.parse(event.data)}catch{};if(data.kind==='usage'){loadUsage();loadLogs();}else loadLogs();});live.onerror=()=>{$('#logUpdated').textContent='กำลังเชื่อมต่อ Live Stream ใหม่…';};
+const liveIndicator=$("#usageLiveIndicator");const setLiveState=state=>{if(!liveIndicator)return;liveIndicator.classList.remove('is-live','is-connecting','is-offline');liveIndicator.classList.add('is-'+state);liveIndicator.textContent='Live';liveIndicator.setAttribute('aria-label',state==='live'?'Live connected':state==='connecting'?'Live connecting':'Live disconnected');};const live=new EventSource('/api/log-stream');setLiveState('connecting');live.onopen=()=>setLiveState('live');live.addEventListener('update',event=>{let data={};try{data=JSON.parse(event.data)}catch{};if(data.kind==='usage'){loadUsage();loadLogs();}else loadLogs();});live.onerror=()=>{setLiveState(live.readyState===EventSource.CLOSED?'offline':'connecting');$("#logUpdated").textContent='Live Stream disconnected.';};
 document.querySelectorAll('.nav-chip').forEach(button=>button.addEventListener('click',()=>{const page=button.dataset.page;saveViewState(page);document.querySelectorAll('.nav-chip').forEach(x=>{const active=x===button;x.classList.toggle('active',active);x.setAttribute('aria-selected',String(active));});document.querySelectorAll('.page-panel').forEach(x=>x.classList.toggle('active',x.id==='page-'+page));if(page==='usage'){loadUsage();loadLogs();}else{load();}}));
 const viewStateKey='tunnelDashboardViewState';
 try{if('scrollRestoration' in history)history.scrollRestoration='manual';}catch{}

@@ -41,3 +41,9 @@ The embedded Bridge uses the installed Node.js runtime through `BridgeLauncher.e
 - Internet access is required on first launch to install Bridge npm dependencies, and when accessing OpenAI Platform pages.
 - The OpenAI API Key must have the permissions required by the selected Tunnel and API usage.
 - The Dashboard does not upload or share the local API Key with this repository.
+
+## Automatic startup after Windows sign-in
+
+To start the Dashboard and reconnect the configured Tunnel automatically after signing in to Windows, run `scripts\\Install-AutoStartup.ps1` in PowerShell. The task runs hidden, reuses an existing Dashboard instance, waits for the local API, and starts the Tunnel only when the initial setup is complete. It does not reset Context or open a browser window.
+
+To disable automatic startup, run `scripts\\Uninstall-AutoStartup.ps1`. The normal `Start-Dashboard.bat` launcher remains available for manual startup.

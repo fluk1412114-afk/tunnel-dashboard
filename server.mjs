@@ -19,6 +19,8 @@ const SESSION_USAGE_FILE=path.join(STORE,'session-usage.json');
 const ACTIVITY_FILE=path.join(STORE,'activity.jsonl');
 const EVENT_FILE=path.join(STORE,'dashboard-events.jsonl');
 const BRIDGE_ENTRY=path.join(ROOT,'remote-mcp-bridge','index.mjs');
+const BRIDGE_LAUNCHER=path.join(ROOT,'remote-mcp-bridge','BridgeLauncher.exe');
+const BRIDGE_COMMAND=BRIDGE_LAUNCHER.replace(/\\/g,'/');
 
 let busy=false;
 let actionBusy=false;
@@ -122,8 +124,8 @@ async function startTunnel(){
     if(!key)throw Error('à¹„à¸¡à¹ˆà¸žà¸š API Key à¸—à¸µà¹ˆà¸šà¸±à¸™à¸—à¸¶à¸à¹„à¸§à¹‰ à¸à¸£à¸¸à¸“à¸²à¸šà¸±à¸™à¸—à¸¶à¸à¸„à¸µà¸¢à¹Œà¹ƒà¸«à¸¡à¹ˆà¹ƒà¸™à¸«à¸™à¹‰à¸² Dashboard');
     const env={...process.env,CONTROL_PLANE_API_KEY:key};
     const args=['run','--profile-file',PROFILE,'--log.file',LOGFILE,'--log.format','json'];
-    const p=spawn(EXE,args,{cwd:path.dirname(PROFILE),env,detached:true,stdio:'ignore',windowsHide:true});
-    await logEvent('info','Tunnel Client spawned with detached + windowsHide; PID '+(p.pid||'pending'));
+    const p=spawn(EXE,args,{cwd:path.dirname(PROFILE),env,stdio:'ignore',windowsHide:true});
+    await logEvent('info','Tunnel Client spawned with windowsHide and inherited hidden console; PID '+(p.pid||'pending'));
     key='';
     if(!p.pid)throw Error('Windows à¹„à¸¡à¹ˆà¸ªà¸²à¸¡à¸²à¸£à¸–à¸ªà¸£à¹‰à¸²à¸‡ Tunnel Client process à¹„à¸”à¹‰');
     let exitInfo=null,launchError=null;
@@ -165,7 +167,7 @@ async function liveLogs(){
   return items.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,120);
 }
 async function usageSummary(){
-  const now=Date.now(), second=now-1_000, minute=now-60_000, hour=now-60*60_000, localDay=value=>{const d=new Date(value);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}, day=localDay(now), windowStart=hour;
+  const now=Date.now(), second=now-1_000, minute=now-60_000, fiveMinute=now-5*60_000, tenMinute=now-10*60_000, hour=now-60*60_000, localDay=value=>{const d=new Date(value);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}, day=localDay(now), windowStart=hour;
   let rows=[];
   try{
     const raw=await fs.readFile(USAGE_FILE,'utf8');
@@ -178,6 +180,8 @@ async function usageSummary(){
   const last30Seconds=recent.filter(x=>Date.parse(x.at)>=now-30_000);
   const last5Seconds=recent.filter(x=>Date.parse(x.at)>=now-5_000);
   const lastMinute=recent.filter(x=>Date.parse(x.at)>=minute);
+  const lastFiveMinutes=recent.filter(x=>Date.parse(x.at)>=fiveMinute);
+  const lastTenMinutes=recent.filter(x=>Date.parse(x.at)>=tenMinute);
   const lastHour=recent.filter(x=>Date.parse(x.at)>=hour);
   const last30=recent.filter(x=>Date.parse(x.at)>=windowStart);
   const errors=today.filter(x=>x.outcome==='error').length;
@@ -192,12 +196,22 @@ async function usageSummary(){
   const topTools=Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([tool,count])=>({tool,count}));
   const buckets=Array.from({length:60},(_,i)=>({minute:new Date(windowStart+(i+1)*60_000).toISOString(),count:0}));
   for(const item of lastHour){const index=Math.min(59,Math.max(0,Math.floor((Date.parse(item.at)-windowStart)/60_000)));buckets[index].count++;}
+  const chartBuckets={};
+  for(const [key,seconds] of Object.entries({hour:60,'10m':600,'5m':300,minute:60,'30s':30,'15s':15,'5s':5})){
+    const size=Math.floor(3600/seconds),list=Array.from({length:size},(_,i)=>({time:new Date(windowStart+(i+1)*seconds*1000).toISOString(),count:0}));
+    for(const item of lastHour){const index=Math.min(size-1,Math.max(0,Math.floor((Date.parse(item.at)-windowStart)/(seconds*1000))));list[index].count++;}
+    chartBuckets[key]=list;
+  }
   const minuteBuckets=Array.from({length:60},(_,i)=>({second:new Date(minute+(i+1)*1000).toISOString(),count:0}));
   for(const item of lastMinute){const index=Math.min(59,Math.max(0,Math.floor((Date.parse(item.at)-minute)/1000)));minuteBuckets[index].count++;}
 const secondBuckets=Array.from({length:10},(_,i)=>({millisecond:new Date(second+(i+1)*100).toISOString(),count:0}));
   const fiveSecondStart=now-5_000;
   const fiveSecondBuckets=Array.from({length:5},(_,i)=>({second:new Date(fiveSecondStart+(i+1)*1000).toISOString(),count:0}));
   for(const item of last5Seconds){const index=Math.min(4,Math.max(0,Math.floor((Date.parse(item.at)-fiveSecondStart)/1000)));fiveSecondBuckets[index].count++;}
+  const fiveMinuteBuckets=Array.from({length:60},(_,i)=>({second:new Date(fiveMinute+(i+1)*5_000).toISOString(),count:0}));
+  for(const item of lastFiveMinutes){const index=Math.min(59,Math.max(0,Math.floor((Date.parse(item.at)-fiveMinute)/5_000)));fiveMinuteBuckets[index].count++;}
+  const tenMinuteBuckets=Array.from({length:60},(_,i)=>({second:new Date(tenMinute+(i+1)*10_000).toISOString(),count:0}));
+  for(const item of lastTenMinutes){const index=Math.min(59,Math.max(0,Math.floor((Date.parse(item.at)-tenMinute)/10_000)));tenMinuteBuckets[index].count++;}
   for(const item of lastSecond){const index=Math.min(9,Math.max(0,Math.floor((Date.parse(item.at)-second)/100)));secondBuckets[index].count++;}
   return {
     totalToday:today.length,
@@ -209,29 +223,50 @@ const secondBuckets=Array.from({length:10},(_,i)=>({millisecond:new Date(second+
     lastHour:lastHour.length,
     successToday:today.length-errors,
     errorsToday:errors,
-    inputTokensToday,outputTokensToday,tokensToday,tokenEstimate:true,contextAvailable:true,contextUsed:Number(sessionUsage.totalTokens)||0,contextLimit:74000,contextBasis:'current_mcp_session_estimate',sessionStartedAt:sessionUsage.startedAt||null,contextNote:'ประมาณการ Token จากการใช้งาน MCP Bridge วันนี้ เทียบกับงบอ้างอิง 74K (ไม่ใช่ค่า Context จริงจาก ChatGPT)' ,
+    inputTokensToday,outputTokensToday,tokensToday,tokenEstimate:true,contextAvailable:true,contextUsed:Number(sessionUsage.totalTokens)||0,contextLimit:132000,contextBasis:'current_mcp_session_estimate',sessionStartedAt:sessionUsage.startedAt||null,contextNote:'ประมาณการ Token จากการใช้งาน MCP Bridge วันนี้ เทียบกับงบอ้างอิง 132K (ไม่ใช่ค่า Context จริงจาก ChatGPT)' ,
     avgDurationMs:durations.length?Math.round(durations.reduce((a,b)=>a+b,0)/durations.length):0,
     topTools,
     buckets,
+    chartBuckets,
     minuteBuckets,
     secondBuckets,
     fiveSecondBuckets,
     recent:recent.slice(-20).reverse().map(x=>({at:x.at,tool:x.tool,durationMs:x.durationMs,outcome:x.outcome}))
   };
 }
+async function latencySummary(){
+  let metrics='';
+  try{const response=await fetch('http://127.0.0.1:'+TUNNEL_PORT+'/metrics',{signal:AbortSignal.timeout(1500)});if(response.ok)metrics=await response.text();}catch{}
+  const histogram=(type)=>{
+    const lines=metrics.split(/\r?\n/),label='latency_type="'+type+'"';
+    const sumLine=lines.find(line=>line.startsWith('command_end_to_end_latency_milliseconds_sum{')&&line.includes(label));
+    const countLine=lines.find(line=>line.startsWith('command_end_to_end_latency_milliseconds_count{')&&line.includes(label));
+    const sum=sumLine?Number(sumLine.slice(sumLine.lastIndexOf(' ')+1)):NaN;
+    const count=countLine?Number(countLine.slice(countLine.lastIndexOf(' ')+1)):0;
+    return{count:Number.isFinite(count)?count:0,avgMs:count>0&&Number.isFinite(sum)?Math.round(sum/count):null};
+  };
+  let rows=[];
+  try{const raw=await fs.readFile(USAGE_FILE,'utf8');rows=raw.split(/\r?\n/).filter(Boolean).slice(-10000).map(line=>{try{return JSON.parse(line)}catch{return null}}).filter(x=>x&&Number.isFinite(Date.parse(x.at))&&Date.parse(x.at)>=Date.now()-3600000&&Number.isFinite(Number(x.durationMs)));}catch{}
+  const durations=rows.map(x=>Number(x.durationMs)).sort((a,b)=>a-b);
+  const percentile=p=>durations.length?Math.round(durations[Math.min(durations.length-1,Math.ceil(durations.length*p)-1)]):null;
+  const bridgeAvg=durations.length?Math.round(durations.reduce((a,b)=>a+b,0)/durations.length):null;
+  const endToEnd=histogram('enqueue_to_response'),pollToResponse=histogram('poll_to_response');
+  const tunnelEstimate=endToEnd.avgMs!==null&&bridgeAvg!==null?Math.max(0,endToEnd.avgMs-bridgeAvg):null;
+  return{bridge:{count:durations.length,avgMs:bridgeAvg,p50Ms:percentile(.5),p95Ms:percentile(.95)},tunnel:{avgMs:tunnelEstimate,estimated:true},endToEnd:{...endToEnd,source:'tunnel-client metrics',scope:'since process start'},pollToResponse,updatedAt:new Date().toISOString(),note:'Tunnel estimate is End-to-end average minus recent Bridge execution average; samples are not correlated and it includes queue/transport overhead.'};
+}
 async function status(){
   const tunnelId=await getTunnelId();
   const ready=await probe(TUNNEL_PORT);
   const credentialConfigured=await fs.access(CREDENTIAL).then(()=>true).catch(()=>false);
   const profileText=await fs.readFile(PROFILE,'utf8');
-  const bridgeConfigured=/mcp:\s*commands:/m.test(profileText)&&profileText.includes('node '+BRIDGE_ENTRY.replace(/\\/g,'/'));
+  const bridgeConfigured=/mcp:\s*commands:/m.test(profileText)&&profileText.includes(BRIDGE_COMMAND);
   const serenaReady=bridgeConfigured?null:await probeSerena();
   const pid=ready?await getPid():0;
   return{tunnelId,ready,running:ready,pid:pid||null,credentialConfigured,serenaReady,bridgeConfigured,hostname:os.hostname(),profile:'remote-mcp',logFile:LOGFILE};
 }
 async function ensureBridgeProfile(){
   const original=await fs.readFile(PROFILE,'utf8');
-  const expected='node '+BRIDGE_ENTRY.replace(/\\/g,'/');
+  const expected=BRIDGE_COMMAND;
   if(original.includes(expected)&&/mcp:\s*commands:/m.test(original))return{unchanged:true};
   const match=/^mcp:\s*[\s\S]*$/m.exec(original);
   if(!match)throw Error('à¹„à¸¡à¹ˆà¸žà¸šà¸ªà¹ˆà¸§à¸™ mcp à¹ƒà¸™ Tunnel Profile');
@@ -261,6 +296,7 @@ const app=http.createServer(async(req,res)=>{
   if(req.method==='GET'&&['/','/ui','/ui/'].includes(req.url))return send(res,200,await fs.readFile(path.join(ROOT,'index.html'),'utf8'),'text/html; charset=utf-8');
   try{
     if(req.method==='GET'&&req.url==='/api/status')return send(res,200,await status());
+    if(req.method==='GET'&&req.url==='/api/latency')return send(res,200,await latencySummary());
     if(req.method==='GET'&&req.url==='/api/usage')return send(res,200,await usageSummary());
     if(req.method==='POST'&&req.url==='/api/context/reset'){const reset={startedAt:new Date().toISOString(),inputTokens:0,outputTokens:0,totalTokens:0};await fs.mkdir(STORE,{recursive:true});await fs.writeFile(SESSION_USAGE_FILE,JSON.stringify(reset),'utf8');pushUpdate('usage');return send(res,200,{ok:true,...reset});}
     if(req.method==='GET'&&req.url==='/api/logs')return send(res,200,{items:await liveLogs()});

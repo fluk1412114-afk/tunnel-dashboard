@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="dark">
 <title>Tunnel Dashboard</title>
 <style>
 :root{font-family:"Segoe UI",Tahoma,sans-serif;color:#17243a;background:#f4f7fb;font-synthesis:none;text-rendering:optimizeLegibility}
@@ -36,7 +36,7 @@ main{display:grid;gap:16px}
 .actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:24px}
 .action{min-height:48px;border-radius:12px;padding:12px 15px;font-size:14px;font-weight:700}
 .start{background:#35c77a;color:#0c3522}.restart{background:#e5efff;color:#153d72}.stop{background:#fff0f1;color:#a52b3a}
-.status-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px;margin-top:18px}
+.status-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px;margin-top:18px}
 .status-tile{background:#ffffff12;border:1px solid #ffffff1c;border-radius:13px;padding:13px 14px;min-width:0}
 .tile-label{font-size:11px;color:#c2d2e6;margin-bottom:7px}
 .tile-value{font-size:14px;font-weight:700;overflow-wrap:anywhere}
@@ -93,7 +93,7 @@ footer{text-align:center;color:#8a97a9;font-size:11px;padding-top:4px}
 .usage-empty{font-size:12px;color:#8a97a9;padding:12px 4px}
 .usage-foot{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px}
 @media(max-width:760px){.usage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.usage-lower{grid-template-columns:1fr}}
-.chart-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.chart-tools select{border:1px solid #d9e3ef;border-radius:9px;padding:7px 10px;background:#fff;color:#40536d;font:inherit;font-size:12px}.usage-canvas{width:100%;height:250px;display:block;background:linear-gradient(180deg,#fff,#f8fbff);border-radius:10px}.token-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}.ctx-progress{height:8px;border-radius:999px;background:#e9eef6;overflow:hidden;margin-top:8px}.ctx-progress>span{display:block;height:100%;width:0;background:linear-gradient(90deg,#4c8bc9,#35bd82);border-radius:999px;transition:width .25s}.ctx-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}.token-stat{background:#f7f9fc;border:1px solid #e5ecf5;border-radius:12px;padding:12px}.token-stat strong{display:block;font-size:20px;color:#1d3d66}.token-stat span{font-size:11px;color:#718096}.ctx-note{margin-top:10px;padding:11px 12px;border-radius:10px;background:#fff8e8;color:#85631b;font-size:11px;line-height:1.6}.log-window{height:clamp(280px,42vh,620px);overflow:auto;background:#101b2b;border-radius:12px;padding:10px;font:11px/1.6 Consolas,monospace;color:#d5e2f2}.log-row{display:grid;grid-template-columns:78px 70px 90px 1fr;gap:9px;padding:5px 3px;border-bottom:1px solid #ffffff0c;align-items:start}.log-time{color:#8fa5c0}.log-source{color:#9db9db}.log-level{font-weight:700}.log-level.error{color:#ff8290}.log-level.warning{color:#ffd27a}.log-level.success,.log-level.done{color:#7de0a5}.log-level.waiting{color:#ffd27a}.log-status{display:inline-flex;align-items:center;justify-content:center;min-width:66px;padding:2px 7px;border-radius:999px;background:#ffffff12;font-size:10px}.log-status.doing{color:#8fc5ff}.log-status.waiting{color:#ffd27a}.log-status.error{color:#ff8290}.log-status.done{color:#7de0a5}.log-message{overflow-wrap:anywhere}.log-empty{color:#8fa5c0;padding:10px}@media(max-width:600px){.token-grid{grid-template-columns:1fr}.log-row{grid-template-columns:54px 48px 70px 1fr;gap:5px;font-size:10px}}
+.chart-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.chart-tools select{border:1px solid #d9e3ef;border-radius:9px;padding:7px 10px;background:#fff;color:#40536d;font:inherit;font-size:12px}.usage-canvas{width:100%;height:250px;display:block;background:linear-gradient(180deg,#fff,#f8fbff);border-radius:10px}.token-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:14px}.ctx-progress{height:8px;border-radius:999px;background:#e9eef6;overflow:hidden;margin-top:8px}.ctx-progress>span{display:block;height:100%;width:0;background:linear-gradient(90deg,#4c8bc9,#35bd82);border-radius:999px;transition:width .25s}.ctx-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap}.token-stat{background:#f7f9fc;border:1px solid #e5ecf5;border-radius:12px;padding:12px}.token-stat strong{display:block;font-size:20px;color:#1d3d66}.token-stat span{font-size:11px;color:#718096}.ctx-note{margin-top:10px;padding:11px 12px;border-radius:10px;background:#fff8e8;color:#85631b;font-size:11px;line-height:1.6}.usage-bottom-grid{display:grid;grid-template-columns:minmax(0,1.22fr) minmax(280px,.78fr);gap:18px;align-items:start;margin-top:18px}.live-log-panel{width:100%;max-width:none;min-width:0;margin:0;padding:0;border-top:0}.usage-tools-panel{min-width:0;background:#f9fbfe;border:1px solid #e5ecf5;border-radius:14px;padding:16px}.usage-tools-panel .usage-list{margin-top:12px!important}.usage-tools-panel .usage-tool{background:#fff;border:1px solid #edf1f6;padding:11px 12px}.usage-meta{margin-top:7px}@media(max-width:900px){.usage-bottom-grid{grid-template-columns:1fr}.live-log-panel{width:100%;max-width:none}}.log-window{height:clamp(280px,42vh,620px);overflow:auto;background:#101b2b;border-radius:12px;padding:10px;font:11px/1.6 Consolas,monospace;color:#d5e2f2}.log-row{display:grid;grid-template-columns:78px 70px 90px 1fr;gap:9px;padding:5px 3px;border-bottom:1px solid #ffffff0c;align-items:start}.log-time{color:#8fa5c0}.log-source{color:#9db9db}.log-level{font-weight:700}.log-level.error{color:#ff8290}.log-level.warning{color:#ffd27a}.log-level.success,.log-level.done{color:#7de0a5}.log-level.waiting{color:#ffd27a}.log-status{display:inline-flex;align-items:center;justify-content:center;min-width:66px;padding:2px 7px;border-radius:999px;background:#ffffff12;font-size:10px}.log-status.doing{color:#8fc5ff}.log-status.waiting{color:#ffd27a}.log-status.error{color:#ff8290}.log-status.done{color:#7de0a5}.log-message{overflow-wrap:anywhere}.log-empty{color:#8fa5c0;padding:10px}@media(max-width:600px){.token-grid{grid-template-columns:1fr}.log-row{grid-template-columns:54px 48px 70px 1fr;gap:5px;font-size:10px}}
 @media(max-width:760px){.status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.settings-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.shell{padding:17px 12px 30px}.topbar{align-items:flex-start}.local-tag{font-size:0;padding:10px}.local-tag:before{width:8px;height:8px}.card{padding:17px;border-radius:16px}.overview{padding:19px}.actions{gap:7px}.action{font-size:12px;padding:12px 5px}.status-grid{gap:8px}.status-tile{padding:11px}.tile-value{font-size:12px}#stateTitle{font-size:20px}.field-row{align-items:stretch;flex-direction:column}.field-row button{width:100%}.key-actions{align-items:stretch;flex-direction:column}.key-actions button{width:100%}}
 .nav-chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:-8px 0 18px;padding:6px;background:#e8eef7;border:1px solid #dce5f1;border-radius:16px;width:max-content;max-width:100%}
@@ -102,12 +102,144 @@ footer{text-align:center;color:#8a97a9;font-size:11px;padding-top:4px}
 .page-panel{display:none;min-width:0}
 .page-panel.active{display:grid;gap:16px}
 @media(max-width:600px){.shell{padding:14px 12px 24px}.nav-chips{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:5px}.nav-chip{white-space:normal;padding:10px 8px;font-size:12px}.page-panel.active{gap:12px}}
+/* CODEX INSPIRED THEME */
+:root{color-scheme:dark;font-family:Inter,"Segoe UI",Tahoma,sans-serif;color:#e6e6e6;background:#171717}
+body{background:#171717;color:#e6e6e6}
+.shell{padding:22px 28px 34px}
+.topbar{margin-bottom:20px}
+.logo{width:38px;height:38px;border-radius:10px;background:#252525;color:#e7e7e7;box-shadow:none;border:1px solid #383838;font-size:21px}
+h1{font-size:19px;font-weight:650;letter-spacing:0}
+.subtitle,.help{color:#929292}
+.local-tag{background:#202020;border:1px solid #373737;color:#bdbdbd;border-radius:8px;padding:8px 11px}
+.local-tag:before{background:#42c982}
+main{gap:14px}
+.card,details{background:#1e1e1e;border:1px solid #343434;border-radius:12px;padding:20px;box-shadow:none}
+.overview{background:#202020;color:#e8e8e8;border:1px solid #373737;box-shadow:none}
+#stateTitle{font-size:21px;font-weight:650}
+#stateDesc,.last-check{color:#a3a3a3}
+.status-orb{box-shadow:none}
+.status-orb.good{background:#42c982;box-shadow:0 0 0 4px #42c9821c}
+.status-orb.bad{background:#ef6b73;box-shadow:0 0 0 4px #ef6b731c}
+.actions{gap:8px;margin-top:20px}
+.action{border-radius:8px;min-height:42px;font-size:13px;font-weight:650}
+.start{background:#238653;color:#fff}.restart{background:#303030;color:#e5e5e5;border:1px solid #484848}.stop{background:#382326;color:#ff9aa2;border:1px solid #593238}
+.status-tile{background:#252525;border:1px solid #3a3a3a;border-radius:9px}
+.tile-label{color:#999}.tile-value{color:#e2e2e2}
+.tile-value.good{color:#6fdaa0}.tile-value.bad{color:#ff8b93}
+.section-heading{gap:10px}
+.section-icon{width:32px;height:32px;flex-basis:32px;border-radius:8px;background:#2b2b2b;color:#c7c7c7;font-size:16px}
+h2{font-size:15px;font-weight:650;color:#ededed}
+.bridge-info{background:#242424;border:1px solid #393939;border-radius:9px}
+.bridge-name{color:#e2e2e2}.bridge-detail{color:#999}
+.bridge-chip{background:#20382b;color:#7cdda6;border-radius:6px}
+label{color:#c9c9c9}
+input,.log-filters select,.chart-tools select{background:#171717;color:#e5e5e5;border:1px solid #414141;border-radius:8px}
+input::placeholder{color:#777}
+input:focus{border-color:#6a9fdb;box-shadow:0 0 0 2px #6a9fdb24}
+.btn-secondary{background:#303030;color:#e2e2e2;border:1px solid #454545}
+.btn-primary{background:#2878c7;color:#fff}
+#notice{border-radius:8px}
+.notice-ok{background:#20372b;color:#8ce0ae;border:1px solid #315b42}
+.notice-err{background:#3a2427;color:#ff9ba3;border:1px solid #65383e}
+summary{color:#d0d0d0}
+iframe{border-color:#3a3a3a;background:#171717;border-radius:8px}
+footer{color:#777}
+.nav-chips{background:#202020;border:1px solid #363636;border-radius:9px;padding:4px;gap:3px}
+.nav-chip{border-radius:6px;color:#a5a5a5;padding:9px 14px;font-weight:600}
+.nav-chip.active{background:#343434;color:#f1f1f1;border-color:#454545;box-shadow:none}
+.page-panel.active{gap:14px}
+.live-pill{background:#20382b;color:#7fdda7;border-radius:6px;padding:6px 9px}
+.live-pill:before{background:#42c982;box-shadow:0 0 0 3px #42c98220}
+.usage-grid{gap:8px}
+.usage-stat,.token-stat{background:#242424;border:1px solid #393939;border-radius:9px}
+.usage-label,.token-stat span{color:#999}
+.usage-number,.token-stat strong{color:#e7e7e7}
+.usage-canvas{background:#1a1a1a;border-radius:8px}
+.chart-tools select,.log-filters select{padding:7px 9px}
+.token-stat strong{font-size:19px}
+.ctx-note{background:#302b20;color:#d9c18a;border:1px solid #4b412b;border-radius:8px}
+.ctx-note .help{color:#b5a47d}
+.ctx-progress{background:#3a3a3a}
+.ctx-progress>span{background:#42b982}
+.usage-bottom-grid{gap:14px}
+.usage-tools-panel{background:#1e1e1e;border:1px solid #393939;border-radius:10px;padding:15px}
+.usage-tools-panel strong{color:#dedede!important}
+.usage-tools-panel .usage-tool{background:#252525;border:1px solid #383838;border-radius:7px}
+.usage-tool-name{color:#c7c7c7}
+.usage-tool-count{color:#8ebcf0}
+.log-window{background:#141414;border:1px solid #363636;border-radius:8px;color:#d7d7d7}
+.log-time{color:#777}.log-source{color:#a9b9c9}
+.log-status{background:#292929;border-radius:5px}
+.log-status.doing{color:#91c5f5}.log-status.waiting{color:#e5c47b}.log-status.error{color:#ff8992}.log-status.done{color:#78d99e}
+.log-empty{color:#858585}
+.usage-foot,.usage-meta{color:#858585}
+@media(max-width:760px){.shell{padding:16px 14px 26px}.card{padding:16px}}
+@media(max-width:520px){.shell{padding:14px 10px 22px}.card{padding:14px}.local-tag{font-size:0}.nav-chip{padding:9px 7px}}
+.ui-preferences{display:flex;align-items:center;gap:8px;margin-left:auto}.pref-control{display:flex;align-items:center;gap:7px;margin:0;color:#a5a5a5;font-size:11px;font-weight:600}.pref-control select{min-width:92px;border:1px solid #414141;border-radius:8px;padding:8px 10px;background:#202020;color:#e5e5e5;font:inherit;font-size:12px}.topbar{flex-wrap:wrap}@media(max-width:760px){.ui-preferences{order:3;width:100%;margin:0 0 0 50px}.pref-control{flex:1}.pref-control select{flex:1;min-width:0}}
+body[data-theme="light"]{background:#f4f6f8;color:#202124}body[data-theme="light"] .card,body[data-theme="light"] details{background:#fff;border-color:#e1e5ea;color:#202124}body[data-theme="light"] .overview{background:linear-gradient(120deg,#173b67,#24558a);color:#fff;border-color:transparent}body[data-theme="light"] #stateDesc,body[data-theme="light"] .last-check{color:#d5e1ef}body[data-theme="light"] .subtitle,body[data-theme="light"] .help{color:#6b7280}body[data-theme="light"] .local-tag{background:#fff;border-color:#e1e5ea;color:#526071}body[data-theme="light"] .pref-control{color:#526071}body[data-theme="light"] .pref-control select{background:#fff;color:#202124;border-color:#d5dbe3}body[data-theme="light"] .status-tile{background:#ffffff18;border-color:#ffffff2b}body[data-theme="light"] .tile-label{color:#d5e1ef}body[data-theme="light"] .tile-value{color:#fff}body[data-theme="light"] .section-icon{background:#edf3fa;color:#315b88}body[data-theme="light"] .bridge-info{background:#f5f8fc;border-color:#e1e8f0}body[data-theme="light"] .bridge-name{color:#23466f}body[data-theme="light"] .bridge-detail{color:#718096}body[data-theme="light"] label{color:#334155}body[data-theme="light"] input,body[data-theme="light"] .log-filters select,body[data-theme="light"] .chart-tools select{background:#fff;color:#17243a;border-color:#d4deea}body[data-theme="light"] .btn-secondary{background:#eaf2ff;color:#1e4d86}body[data-theme="light"] .btn-primary{background:#1e4d86;color:#fff}body[data-theme="light"] .nav-chips{background:#e8eef7;border-color:#dce5f1}body[data-theme="light"] .nav-chip{color:#52647c}body[data-theme="light"] .nav-chip.active{background:#fff;color:#1e4d86;border-color:#dce7f5}body[data-theme="light"] .live-pill{background:#e5f8ed;color:#17633d}body[data-theme="light"] .usage-stat,body[data-theme="light"] .token-stat{background:#f9fbfe;border-color:#e5ecf5}body[data-theme="light"] .usage-label,body[data-theme="light"] .token-stat span{color:#718096}body[data-theme="light"] .usage-number,body[data-theme="light"] .token-stat strong{color:#1d3d66}body[data-theme="light"] .ctx-note{background:#fff8e8;color:#85631b;border-color:#eee0bd}body[data-theme="light"] .ctx-progress{background:#e9eef6}body[data-theme="light"] .usage-tools-panel{background:#f9fbfe;border-color:#e5ecf5}body[data-theme="light"] .usage-tools-panel strong{color:#40536d!important}body[data-theme="light"] .usage-tools-panel .usage-tool{background:#fff;border-color:#edf1f6}body[data-theme="light"] .usage-tool-name{color:#40536d}body[data-theme="light"] .usage-tool-count{color:#1e4d86}body[data-theme="light"] footer{color:#8a97a9}body[data-theme="light"] summary{color:#40536d}body[data-theme="light"] iframe{border-color:#dbe4ef;background:#f8fafc}
+/* OpenAI Platform-inspired chart + complete light-mode contrast pass */
+.usage-canvas{background:#fff;border:1px solid #e7eaee;border-radius:10px}
+body:not([data-theme="light"]) .usage-canvas{background:#171a1d;border-color:#343b42}
+body[data-theme="light"]{color:#20242a!important;background:#f7f8fa!important}
+body[data-theme="light"] .card,body[data-theme="light"] details{color:#20242a!important;background:#fff!important}
+body[data-theme="light"] h1,body[data-theme="light"] h2,body[data-theme="light"] .section-heading strong,body[data-theme="light"] #chartHeading{color:#20242a!important}
+body[data-theme="light"] .subtitle,body[data-theme="light"] .help,body[data-theme="light"] .usage-label,body[data-theme="light"] .usage-unit,body[data-theme="light"] .usage-foot,body[data-theme="light"] .usage-meta,body[data-theme="light"] footer{color:#667085!important}
+body[data-theme="light"] .section-icon{background:#f0f2f4!important;color:#344054!important}
+body[data-theme="light"] .bridge-name,body[data-theme="light"] .usage-tool-name,body[data-theme="light"] .usage-table td,body[data-theme="light"] .usage-table td:first-child,body[data-theme="light"] summary{color:#344054!important}
+body[data-theme="light"] .bridge-detail,body[data-theme="light"] .usage-empty,body[data-theme="light"] .usage-table th{color:#667085!important}
+body[data-theme="light"] .usage-number,body[data-theme="light"] .token-stat strong{color:#20242a!important}
+body[data-theme="light"] .usage-tool-count{color:#087f63!important}
+body[data-theme="light"] .usage-stat,body[data-theme="light"] .token-stat,body[data-theme="light"] .usage-tools-panel{background:#fff!important;border-color:#e4e7ec!important}
+body[data-theme="light"] .usage-tools-panel .usage-tool,body[data-theme="light"] .usage-tool{background:#f8fafb!important;border-color:#eaecf0!important}
+body[data-theme="light"] .usage-table-wrap{border-color:#e4e7ec!important}
+body[data-theme="light"] .usage-table th,body[data-theme="light"] .usage-table td{border-color:#eaecf0!important}
+body[data-theme="light"] .usage-canvas{background:#fff!important;border-color:#e4e7ec!important}
+body[data-theme="light"] .log-window{background:#f8fafb!important;border:1px solid #e4e7ec!important;color:#344054!important}
+body[data-theme="light"] .log-row{border-bottom-color:#eaecf0!important}
+body[data-theme="light"] .log-time{color:#667085!important}
+body[data-theme="light"] .log-source{color:#475467!important}
+body[data-theme="light"] .log-message{color:#344054!important}
+body[data-theme="light"] .log-empty{color:#667085!important}
+body[data-theme="light"] .log-status{background:#eef2f5!important}
+body[data-theme="light"] .log-status.doing{color:#175cd3!important}
+body[data-theme="light"] .log-status.waiting{color:#93370d!important}
+body[data-theme="light"] .log-status.error{color:#b42318!important}
+body[data-theme="light"] .log-status.done{color:#067647!important}
+body[data-theme="light"] .log-level.error{color:#b42318!important}
+body[data-theme="light"] .log-level.warning,body[data-theme="light"] .log-level.waiting{color:#93370d!important}
+body[data-theme="light"] .log-level.success,body[data-theme="light"] .log-level.done{color:#067647!important}
+body[data-theme="light"] .ctx-note{color:#6941c6!important}
+body[data-theme="light"] .ctx-note .help{color:#6941c6!important}
+body[data-theme="light"] .ctx-progress{background:#eaecf0!important}
+body[data-theme="light"] .ctx-progress>span{background:#10a37f!important}
+body[data-theme="light"] .local-tag,body[data-theme="light"] .pref-control{color:#475467!important}
+body[data-theme="light"] .nav-chip{color:#475467!important}
+body[data-theme="light"] .nav-chip.active{color:#101828!important}
+body[data-theme="light"] .live-pill{color:#067647!important;background:#ecfdf3!important}
+body[data-theme="light"] input,body[data-theme="light"] .log-filters select,body[data-theme="light"] .chart-tools select{color:#20242a!important;background:#fff!important;border-color:#d0d5dd!important}
+body[data-theme="light"] input::placeholder{color:#98a2b3!important}
+body[data-theme="light"] label{color:#344054!important}
+body[data-theme="light"] .usage-result.success{color:#067647!important}
+body[data-theme="light"] .usage-result.error{color:#b42318!important}
+/* Readable neutral Overview and Context colors */
+body[data-theme="light"] .overview{background:#fff!important;color:#20242a!important;border:1px solid #e4e7ec!important;box-shadow:none!important}
+body[data-theme="light"] .overview #stateTitle,body[data-theme="light"] .overview .tile-value{color:#20242a!important}
+body[data-theme="light"] .overview #stateDesc,body[data-theme="light"] .overview .last-check,body[data-theme="light"] .overview .tile-label{color:#596579!important}
+body[data-theme="light"] .overview .status-tile{background:#f8fafb!important;border-color:#e4e7ec!important}
+body[data-theme="light"] .overview .status-tile .tile-value.good{color:#067647!important}
+body[data-theme="light"] .overview .status-tile .tile-value.bad{color:#b42318!important}
+body[data-theme="dark"] #ctxValue,body[data-theme="dark"] .ctx-note strong{color:#e5e5e5!important}
+body[data-theme="dark"] .ctx-note .help{color:#b5a47d!important}
+body[data-theme="light"] #ctxValue,body[data-theme="light"] .ctx-note strong{color:#20242a!important}
+body[data-theme="light"] .ctx-note .help{color:#596579!important}
+/* Expanded Usage and Context readability */
+.usage-grid{gap:12px;margin:18px 0}.usage-stat{padding:16px}.usage-number{font-size:27px}.token-grid{gap:12px;margin-top:18px}.token-stat{padding:16px}.token-stat strong{font-size:22px}.ctx-note{padding:16px;margin-top:16px}.ctx-progress{height:10px}
 </style>
 </head>
 <body>
 <div class="shell">
 <header class="topbar">
- <div class="brand"><div class="logo" aria-hidden="true">⇄</div><div><h1>Tunnel Dashboard</h1><div class="subtitle">ศูนย์ควบคุม Remote ส่วนตัว</div></div></div>
+ <div class="brand"><div class="logo" aria-hidden="true">⇄</div><div><h1>Tunnel Dashboard</h1><div class="subtitle">ศูนย์ควบคุม Remote ส่วนตัว</div></div></div><div class="ui-preferences"><label class="pref-control">Theme<select id="themeSelect"><option value="dark">Dark</option><option value="light">Light</option></select></label><label class="pref-control">Language<select id="languageSelect"><option value="en">English</option><option value="th">ไทย</option></select></label></div>
  <div class="local-tag" title="เชื่อมต่อเฉพาะเครื่องนี้"><span>เชื่อมต่อเฉพาะเครื่องนี้</span><strong id="desktopName">กำลังอ่านชื่อ Desktop…</strong></div>
 </header>
 <nav class="nav-chips" aria-label="Dashboard sections"><button class="nav-chip active" type="button" aria-selected="true" data-page="usage">Usage Monitor + Live Log</button><button class="nav-chip" type="button" aria-selected="false" data-page="overview">Overview + Settings</button></nav>
@@ -125,20 +257,13 @@ footer{text-align:center;color:#8a97a9;font-size:11px;padding-top:4px}
   </div>
   <div class="status-grid">
    <div class="status-tile"><div class="tile-label">Tunnel Client</div><div class="tile-value" id="tunnelState">กำลังตรวจสอบ</div></div>
-   <div class="status-tile"><div class="tile-label">Remote MCP Bridge</div><div class="tile-value" id="serenaState">กำลังตรวจสอบ</div></div>
+
    <div class="status-tile"><div class="tile-label">API Key</div><div class="tile-value" id="credentialState">กำลังตรวจสอบ</div></div>
    <div class="status-tile"><div class="tile-label">Process ID</div><div class="tile-value" id="pidState">—</div></div>
   </div>
  </section>
  <div id="notice" role="status" aria-live="polite"></div>
- <section class="card">
-  <div class="section-heading"><div class="section-icon" aria-hidden="true">⌘</div><div><h2>Remote MCP Bridge</h2><div class="help">เครื่องมือ Remote ที่ถูกรวมไว้ใน Dashboard โดยตรง</div></div></div>
-  <div class="bridge-info">
-   <div><div class="bridge-name">Bridge ฝังอยู่ในโฟลเดอร์ Dashboard</div><div class="bridge-detail">รวมเครื่องมือพื้นฐาน 17 รายการ และตัวเชื่อม Serena กับ Desktop Commander<br>ระบบจะใช้ Bridge นี้อัตโนมัติเมื่อเริ่ม Tunnel ใหม่</div></div>
-   <span class="bridge-chip">Embedded · Local</span>
-  </div>
- </section>
- <div class="settings-grid">
+  <div class="settings-grid">
   <section class="card">
    <div class="section-heading"><div class="section-icon" aria-hidden="true">⌁</div><div><h2>ตั้งค่า Tunnel ID</h2><div class="help">เปลี่ยนรหัส Tunnel ที่ต้องการใช้งาน</div></div></div>
    <label for="tunnelId">Tunnel ID</label>
@@ -166,21 +291,18 @@ footer{text-align:center;color:#8a97a9;font-size:11px;padding-top:4px}
    <div class="usage-stat"><div class="usage-label">สำเร็จวันนี้</div><div class="usage-number" id="usageSuccess">0</div></div>
    <div class="usage-stat"><div class="usage-label">ผิดพลาดวันนี้</div><div class="usage-number" id="usageErrors">0</div></div>
   </div>
-   <div class="usage-head"><strong style="font-size:13px;color:#40536d" id="chartHeading">จำนวนการเรียกใช้ · 1 ชั่วโมงล่าสุด</strong><div class="chart-tools"><select id="chartWindow" aria-label="ช่วงเวลา"><option value="hour" selected>1h</option><option value="minute">1m</option><option value="30s">30s</option><option value="15s">15s</option><option value="5s">5s</option></select><select id="chartType" aria-label="รูปแบบกราฟ"><option value="bar">แท่ง</option><option value="line">เส้น</option><option value="area" selected>พื้นที่</option></select><span class="help" id="usageAvg">เวลาเฉลี่ย -</span></div></div>
+   <div class="usage-head"><strong style="font-size:13px;color:#40536d" id="chartHeading">จำนวนการเรียกใช้ · 1 ชั่วโมงล่าสุด</strong><div class="chart-tools"><select id="chartWindow" aria-label="ความละเอียดของข้อมูล"><option value="hour" selected>1m</option><option value="10m">10m</option><option value="5m">5m</option><option value="30s">30s</option><option value="15s">15s</option><option value="5s">5s</option></select><select id="chartType" aria-label="รูปแบบกราฟ"><option value="bar">แท่ง</option><option value="line">เส้น</option><option value="area" selected>พื้นที่</option></select><span class="help" id="usageAvg">เวลาเฉลี่ย -</span></div></div>
   <canvas class="usage-canvas" id="usageCanvas" height="250" aria-label="กราฟจำนวนการเรียกใช้ใน 1 ชั่วโมงล่าสุด"></canvas>
   <div class="token-grid"><div class="token-stat"><strong id="usageTokens">—</strong><span>Token ประเมินรวมวันนี้</span></div><div class="token-stat"><strong id="usageInputTokens">—</strong><span>Input Token ประเมิน</span></div><div class="token-stat"><strong id="usageOutputTokens">—</strong><span>Output Token ประเมิน</span></div></div>
-  <div class="ctx-note" id="ctxNote"><div class="ctx-head"><strong>Context Budget (ประมาณการ Token วันนี้)</strong><div style="display:flex;align-items:center;gap:10px"><strong id="ctxValue">0 / 74,000 tokens · 0%</strong><button class="btn-secondary" id="resetContext" type="button">Reset chat</button></div></div><div class="ctx-progress"><span id="ctxBar"></span></div><div class="help" id="ctxFoot">เป็นค่าประมาณจากข้อมูล MCP Bridge ไม่ใช่ Context จริงของ ChatGPT</div></div>
-  <div class="usage-meta"><span>1 ชั่วโมงที่แล้ว</span><span>ตอนนี้</span></div>
-  <div class="usage-lower">
-   <div><strong style="font-size:13px;color:#40536d">เครื่องมือที่ใช้บ่อย</strong><div class="usage-list" id="usageTop" style="margin-top:9px"><div class="usage-empty">ยังไม่มีข้อมูลการเรียกใช้</div></div></div>
-   <div><strong style="font-size:13px;color:#40536d">รายการล่าสุด</strong><div class="usage-table-wrap" style="margin-top:7px"><table class="usage-table"><thead><tr><th>เวลา</th><th>เครื่องมือ</th><th>ระยะเวลา</th><th>ผล</th></tr></thead><tbody id="usageRecent"><tr><td colspan="4" class="usage-empty">รอการเรียกใช้เครื่องมือ…</td></tr></tbody></table></div></div>
+  <div class="ctx-note" id="ctxNote"><div class="ctx-head"><strong>Context Budget (ประมาณการ Token วันนี้)</strong><div style="display:flex;align-items:center;gap:10px"><strong id="ctxValue">0 / 132,000 tokens · 0%</strong><button class="btn-secondary" id="resetContext" type="button">Reset chat</button></div></div><div class="ctx-progress"><span id="ctxBar"></span></div><div class="help" id="ctxFoot">เป็นค่าประมาณจากข้อมูล MCP Bridge ไม่ใช่ Context จริงของ ChatGPT</div></div>
+<div class="usage-bottom-grid"><div class="live-log-panel" aria-labelledby="logsTitle"><div class="usage-head"><div class="section-heading" style="margin-bottom:12px"><div class="section-icon" aria-hidden="true">≋</div><div><h2 id="logsTitle">Live Log · กำลังทำอะไรอยู่</h2><div class="help">สถานะงานแบบทันที: กำลังทำ · รอ · เสร็จ · ผิดพลาด</div></div></div><div class="log-filters"><select id="logCategory" aria-label="หมวดหมู่ Log"><option value="all">ทุกหมวดหมู่</option><option value="dashboard">Dashboard</option><option value="tunnel">Tunnel Client</option><option value="mcp">MCP Tools</option></select><select id="logStatus" aria-label="สถานะ Log"><option value="all">ทุกสถานะ</option><option value="doing">กำลังทำ</option><option value="waiting">รอ</option><option value="done">เสร็จแล้ว</option><option value="error">ผิดพลาด</option></select><span class="live-pill">LIVE · Event stream</span></div></div><div class="log-window" id="liveLog" role="log" aria-live="polite"><div class="log-empty">กำลังรอเหตุการณ์…</div></div><div class="usage-foot"><span class="help">แยกหมวดหมู่และสถานะได้ · รับเหตุการณ์แบบ Push ไม่ต้องรอรอบ Polling</span><span class="help" id="logUpdated">—</span></div></div>
+
+  <div class="usage-tools-panel"><strong style="font-size:13px;color:#40536d">เครื่องมือที่ใช้บ่อย</strong><div class="usage-list" id="usageTop"><div class="usage-empty">ยังไม่มีข้อมูลการเรียกใช้</div></div></div>
   </div>
   <div class="usage-foot"><span class="help">Token เป็นค่าประเมินจากขนาดข้อมูลเข้า/ออกของ MCP (ไม่ใช่ Token จริงของโมเดล) โดยไม่บันทึกเนื้อหาคำสั่ง</span><span class="help" id="usageUpdated">กำลังเชื่อมต่อ Usage API…</span></div>
  </section>
  </section>
-<section class="card" aria-labelledby="logsTitle"><div class="usage-head"><div class="section-heading" style="margin-bottom:12px"><div class="section-icon" aria-hidden="true">≋</div><div><h2 id="logsTitle">Live Log · กำลังทำอะไรอยู่</h2><div class="help">สถานะงานแบบทันที: กำลังทำ · รอ · เสร็จ · ผิดพลาด</div></div></div><div class="log-filters"><select id="logCategory" aria-label="หมวดหมู่ Log"><option value="all">ทุกหมวดหมู่</option><option value="dashboard">Dashboard</option><option value="tunnel">Tunnel Client</option><option value="mcp">MCP Tools</option></select><select id="logStatus" aria-label="สถานะ Log"><option value="all">ทุกสถานะ</option><option value="doing">กำลังทำ</option><option value="waiting">รอ</option><option value="done">เสร็จแล้ว</option><option value="error">ผิดพลาด</option></select><span class="live-pill">LIVE · Event stream</span></div></div><div class="log-window" id="liveLog" role="log" aria-live="polite"><div class="log-empty">กำลังรอเหตุการณ์…</div></div><div class="usage-foot"><span class="help">แยกหมวดหมู่และสถานะได้ · รับเหตุการณ์แบบ Push ไม่ต้องรอรอบ Polling</span><span class="help" id="logUpdated">—</span></div></section>
- </section>
- </section>
+
 </main>
 <footer>Private Dashboard · 127.0.0.1 · อัปเดตสถานะอัตโนมัติทุก 5 วินาที</footer>
 </div>
@@ -189,7 +311,7 @@ const $=s=>document.querySelector(s);let busy=false;
 function notice(t,ok=true){const n=$('#notice');n.textContent=t;n.className=ok?'notice-ok':'notice-err';}
 async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'เกิดข้อผิดพลาด');return d;}
 function metric(id,text,ok){const e=$(id);e.textContent=text;e.className='tile-value '+(ok?'good':'bad');}
-async function load(){try{const d=await api('/api/status');$('#desktopName').textContent=d.hostname||'Desktop';const ready=!!d.ready;$('#dot').className='status-orb '+(ready?'good':'bad');$('#stateTitle').textContent=ready?'Tunnel พร้อมใช้งาน':'Tunnel ยังไม่ทำงาน';$('#stateDesc').textContent=ready?'ระบบเชื่อมต่อพร้อมแล้ว':'ตรวจสอบการตั้งค่า หรือกดเริ่มทำงาน';$('#tunnelState').textContent=ready?'ทำงานปกติ':'หยุดอยู่';$('#tunnelState').className='tile-value '+(ready?'good':'bad');metric('#serenaState',d.bridgeConfigured?(d.ready?'Bridge ฝังใน Dashboard · ทำงาน':'Bridge ฝังใน Dashboard · พร้อมเริ่ม'):(d.serenaReady?'MCP เดิมเชื่อมต่อได้':'ยังไม่ตั้งค่า Bridge'),d.bridgeConfigured?true:d.serenaReady);metric('#credentialState',d.credentialConfigured?'บันทึกแล้ว':'ยังไม่มีคีย์',d.credentialConfigured);$('#pidState').textContent=d.pid||'—';if(document.activeElement!==$('#tunnelId'))$('#tunnelId').value=d.tunnelId||'';$('#lastCheck').textContent='ตรวจล่าสุด '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#stateTitle').textContent='ติดต่อ Dashboard ไม่ได้';$('#stateDesc').textContent=e.message;$('#dot').className='status-orb bad';}}
+async function load(){try{const d=await api('/api/status');$('#desktopName').textContent=d.hostname||'Desktop';const ready=!!d.ready;$('#dot').className='status-orb '+(ready?'good':'bad');$('#stateTitle').textContent=ready?'Tunnel พร้อมใช้งาน':'Tunnel ยังไม่ทำงาน';$('#stateDesc').textContent=ready?'ระบบเชื่อมต่อพร้อมแล้ว':'ตรวจสอบการตั้งค่า หรือกดเริ่มทำงาน';$('#tunnelState').textContent=ready?'ทำงานปกติ':'หยุดอยู่';$('#tunnelState').className='tile-value '+(ready?'good':'bad');metric('#credentialState',d.credentialConfigured?'บันทึกแล้ว':'ยังไม่มีคีย์',d.credentialConfigured);$('#pidState').textContent=d.pid||'—';if(document.activeElement!==$('#tunnelId'))$('#tunnelId').value=d.tunnelId||'';$('#lastCheck').textContent='ตรวจล่าสุด '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#stateTitle').textContent='ติดต่อ Dashboard ไม่ได้';$('#stateDesc').textContent=e.message;$('#dot').className='status-orb bad';}}
 async function action(id,url,label){if(busy)return;busy=true;['#start','#restart','#stop'].forEach(x=>$(x).disabled=true);try{await api(url,{});notice(label);await load();}catch(e){notice(e.message,false);}finally{busy=false;['#start','#restart','#stop'].forEach(x=>$(x).disabled=false);}}
 $('#start').onclick=()=>action('#start','/api/start','ส่งคำสั่งเริ่ม Tunnel แล้ว');
 $('#restart').onclick=()=>action('#restart','/api/restart','ส่งคำสั่งเริ่ม Tunnel ใหม่แล้ว');
@@ -199,7 +321,7 @@ $('#saveKey').onclick=async()=>{const key=$('#apiKey').value.trim();if(key.lengt
 async function loadUsage(){
  try{
   const d=await api('/api/usage');
-  window.usagePeriodCounts={hour:Number(d.lastHour)||0,minute:Number(d.lastMinute)||0,"30s":Number(d.last30Seconds)||0,"15s":Number(d.last15Seconds)||0,"5s":Number(d.last5Seconds)||0};updateUsagePeriodCount();
+  window.usagePeriodCounts={hour:Number(d.lastHour)||0};updateUsagePeriodCount();
   $('#usageTotal').textContent=d.totalToday??0;
     $('#usageSuccess').textContent=d.successToday??0;
   $('#usageErrors').textContent=d.errorsToday??0;
@@ -207,39 +329,151 @@ async function loadUsage(){
   $('#usageTokens').textContent=Number(d.tokensToday||0).toLocaleString('th-TH');
   $('#usageInputTokens').textContent=Number(d.inputTokensToday||0).toLocaleString('th-TH');
   $('#usageOutputTokens').textContent=Number(d.outputTokensToday||0).toLocaleString('th-TH');
-  const used=Number(d.contextUsed??d.tokensToday??0),limit=74000,pct=Math.min(100,used/limit*100);
-  $('#ctxValue').textContent=used.toLocaleString('th-TH')+' / 74,000 tokens · '+pct.toFixed(1)+'%';
+  const used=Number(d.contextUsed??d.tokensToday??0),limit=132000,pct=Math.min(100,used/limit*100);
+  $('#ctxValue').textContent=used.toLocaleString('th-TH')+' / 132,000 tokens · '+pct.toFixed(1)+'%';
   $('#ctxBar').style.width=pct+'%';
   $('#ctxFoot').textContent='ประมาณการ Token จาก MCP Bridge วันนี้ · ไม่ใช่ค่าจริงของ Context ChatGPT';
-  lastUsageBucketsHour=d.buckets||[];lastUsageBucketsMinute=d.minuteBuckets||[];lastUsageBucketsSecond=d.secondBuckets||[];lastUsageBuckets15=d.minuteBuckets||[];lastUsageBuckets15=lastUsageBuckets15.slice(-15);lastUsageBuckets30=(d.minuteBuckets||[]).slice(-30);lastUsageBuckets5=d.fiveSecondBuckets||[];const period=$("#chartWindow").value;drawUsageChart(period==="minute"?lastUsageBucketsMinute:period==="15s"?lastUsageBuckets15:period==="30s"?lastUsageBuckets30:period==="5s"?lastUsageBuckets5:lastUsageBucketsHour);
+  lastUsageBucketsHour=d.chartBuckets?.hour||d.buckets||[];
+  const groupBuckets=(source,size)=>{const input=Array.isArray(source)?source:[];const out=[];for(let i=0;i<input.length;i+=size){out.push({count:input.slice(i,i+size).reduce((sum,item)=>sum+(Number(item?.count)||0),0)});}return out;};
+  lastUsageBucketsMinute=d.chartBuckets?.minute||d.minuteBuckets||[];
+  lastUsageBucketsSecond=d.secondBuckets||[];
+  lastUsageBuckets15=d.chartBuckets?.["15s"]||groupBuckets(lastUsageBucketsMinute,15);
+  lastUsageBuckets30=d.chartBuckets?.["30s"]||groupBuckets(lastUsageBucketsMinute,30);
+  lastUsageBuckets5=d.chartBuckets?.["5s"]||d.fiveSecondBuckets||[];
+  lastUsageBuckets5m=d.chartBuckets?.["5m"]||groupBuckets(lastUsageBucketsHour,5);
+  lastUsageBuckets10m=d.chartBuckets?.["10m"]||groupBuckets(lastUsageBucketsHour,10);
+  const period=$("#chartWindow").value;
+  drawUsageChart(period==="10m"?lastUsageBuckets10m:period==="5m"?lastUsageBuckets5m:period==="15s"?lastUsageBuckets15:period==="30s"?lastUsageBuckets30:period==="5s"?lastUsageBuckets5:lastUsageBucketsHour);
   const top=$('#usageTop');top.replaceChildren();
   if(!(d.topTools||[]).length){const empty=document.createElement('div');empty.className='usage-empty';empty.textContent='ยังไม่มีข้อมูลการเรียกใช้';top.appendChild(empty);}
   else for(const item of d.topTools){const row=document.createElement('div');row.className='usage-tool';const name=document.createElement('span');name.className='usage-tool-name';name.textContent=item.tool;const count=document.createElement('span');count.className='usage-tool-count';count.textContent=item.count+' ครั้ง';row.append(name,count);top.appendChild(row);}
-  const body=$('#usageRecent');body.replaceChildren();
-  if(!(d.recent||[]).length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=4;cell.className='usage-empty';cell.textContent='รอการเรียกใช้เครื่องมือ…';row.appendChild(cell);body.appendChild(row);}
-  else for(const item of d.recent.slice(0,8)){const row=document.createElement('tr');const values=[new Date(item.at).toLocaleTimeString('th-TH'),item.tool,(Number(item.durationMs)||0)+' ms',item.outcome==='error'?'ผิดพลาด':'สำเร็จ'];for(let i=0;i<values.length;i++){const cell=document.createElement('td');cell.textContent=values[i];if(i===3)cell.className='usage-result '+(item.outcome==='error'?'error':'success');row.appendChild(cell);}body.appendChild(row);}
   $('#usageUpdated').textContent='อัปเดต '+new Date().toLocaleTimeString('th-TH');
  }catch(e){$('#usageUpdated').textContent='Usage API: '+e.message;}
 }
-let lastUsageBuckets=[],lastUsageBucketsHour=[],lastUsageBucketsMinute=[],lastUsageBucketsSecond=[],lastUsageBuckets15=[],lastUsageBuckets30=[],lastUsageBuckets5=[];
+let lastUsageBuckets=[],lastUsageBucketsHour=[],lastUsageBucketsMinute=[],lastUsageBucketsSecond=[],lastUsageBuckets15=[],lastUsageBuckets30=[],lastUsageBuckets5=[],lastUsageBuckets5m=[],lastUsageBuckets10m=[];
 function drawUsageChart(buckets){
- lastUsageBuckets=buckets;const canvas=$('#usageCanvas');if(!canvas)return;const width=Math.max(320,canvas.clientWidth||600),height=250,dpr=window.devicePixelRatio||1;canvas.width=width*dpr;canvas.height=height*dpr;const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);ctx.clearRect(0,0,width,height);
-  const values=buckets.map(x=>Number(x.count)||0),max=Math.max(0,...values),scaleMax=20,pad=42,right=12,base=height-20,top=12,step=(width-pad-right)/Math.max(1,values.length-1),points=values.map((v,i)=>({x:pad+i*step,y:base-(Math.min(20,Math.max(0,v))/scaleMax)*(base-top)}));
-  ctx.strokeStyle="#e7edf5";ctx.lineWidth=1;ctx.fillStyle="#8290a3";ctx.font="10px Segoe UI";ctx.textAlign="right";ctx.textBaseline="middle";for(let i=0;i<=20;i++){const y=top+i*(base-top)/20,label=20-i;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(width-right,y);ctx.stroke();ctx.fillText(String(label),pad-8,y);}
- const type=$('#chartType').value;
- if(type==='bar'){const slot=(width-pad*2)/Math.max(1,values.length),bw=Math.max(2,slot*.62);values.forEach((v,i)=>{const h=(Math.min(20,Math.max(0,v))/scaleMax)*(base-top);ctx.fillStyle='#5c91d1';ctx.beginPath();ctx.roundRect(pad+i*slot+(slot-bw)/2,base-h,bw,Math.max(2,h),3);ctx.fill();});}
- else {ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));if(type==='area'){ctx.lineTo(points.at(-1)?.x||pad,base);ctx.lineTo(pad,base);ctx.closePath();ctx.fillStyle='rgba(76,135,201,.18)';ctx.fill();ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));}ctx.strokeStyle='#3979bd';ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();if(type==='line'){points.forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,2.2,0,Math.PI*2);ctx.fillStyle='#3979bd';ctx.fill();});}}
+ lastUsageBuckets=Array.isArray(buckets)?buckets:[];
+ const canvas=$('#usageCanvas');if(!canvas)return;
+ const rect=canvas.getBoundingClientRect(),width=Math.max(320,Math.floor(rect.width||canvas.parentElement?.clientWidth||600)),height=250,dpr=Math.min(2,window.devicePixelRatio||1);
+ canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);canvas.style.height=height+'px';
+ const ctx=canvas.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);
+ const light=document.body.dataset.theme==='light';
+ const colors=light?{grid:'#e7eaee',axis:'#667085',line:'#10a37f',fill:'rgba(16,163,127,.12)',bar:'#10a37f',dot:'#ffffff'}:{grid:'#343b42',axis:'#a1aab4',line:'#19c797',fill:'rgba(25,199,151,.14)',bar:'#19c797',dot:'#171a1d'};
+ const values=lastUsageBuckets.map(x=>Math.max(0,Number(x?.count)||0)),peak=Math.max(0,...values);
+ const axisMax=peak===0?5:Math.max(1,Math.ceil(peak/5)*5),step=axisMax/5;
+ const pad=46,right=14,base=height-25,top=16,plotW=width-pad-right,plotH=base-top,slot=plotW/Math.max(1,values.length);
+ ctx.font='11px Inter,Segoe UI,sans-serif';ctx.textAlign='right';ctx.textBaseline='middle';ctx.lineWidth=1;
+ for(let i=0;i<=5;i++){const v=axisMax-i*step,y=top+(i/5)*plotH;ctx.strokeStyle=colors.grid;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(width-right,y);ctx.stroke();ctx.fillStyle=colors.axis;ctx.fillText(Number.isInteger(v)?String(v):v.toFixed(1),pad-10,y);}
+ const points=values.map((v,i)=>({x:pad+(i+.5)*slot,y:base-(v/axisMax)*plotH}));
+ const type=$('#chartType')?.value||'area';
+ if(type==='bar'){
+  const bw=Math.max(2,Math.min(22,slot*.58));
+  values.forEach((v,i)=>{if(v<=0)return;const h=Math.max(1,v/axisMax*plotH),x=points[i].x-bw/2;ctx.fillStyle=colors.bar;ctx.beginPath();if(ctx.roundRect)ctx.roundRect(x,base-h,bw,h,Math.min(4,bw/2));else ctx.rect(x,base-h,bw,h);ctx.fill();});
+ }else if(points.length){
+  const drawSeriesPath=(closeToBase)=>{ctx.beginPath();ctx.moveTo(pad,points[0].y);for(let i=1;i<points.length;i++){const edge=pad+i*slot;ctx.lineTo(edge,points[i-1].y);ctx.lineTo(edge,points[i].y);}ctx.lineTo(width-right,points[points.length-1].y);if(closeToBase){ctx.lineTo(width-right,base);ctx.lineTo(pad,base);ctx.closePath();}};  if(type==='area'){drawSeriesPath(true);ctx.fillStyle=colors.fill;ctx.fill();}
+  drawSeriesPath(false);ctx.strokeStyle=colors.line;ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();
+  points.forEach((p,i)=>{if(values[i]<=0)return;ctx.beginPath();ctx.arc(p.x,p.y,3,0,Math.PI*2);ctx.fillStyle=colors.dot;ctx.fill();ctx.lineWidth=1.8;ctx.strokeStyle=colors.line;ctx.stroke();});
+ }
 }
-function updateUsagePeriodCount(){const counts=window.usagePeriodCounts||{hour:0,minute:0,"30s":0,"15s":0,"5s":0};const period=$("#chartWindow").value;const count=period==="minute"?counts.minute:period==="30s"?counts["30s"]:period==="15s"?counts["15s"]:period==="5s"?counts["5s"]:counts.hour;$("#usageAvgTop").textContent=count.toLocaleString("th-TH")+" ครั้ง";}
-$("#chartType").onchange=()=>drawUsageChart(lastUsageBuckets);$("#chartWindow").onchange=()=>{const period=$("#chartWindow").value;$("#chartHeading").textContent=period==="minute"?"จำนวนการเรียกใช้ · 1 นาทีล่าสุด":period==="30s"?"จำนวนการเรียกใช้ · 30 วินาทีล่าสุด":period==="15s"?"จำนวนการเรียกใช้ · 15 วินาทีล่าสุด":period==="5s"?"จำนวนการเรียกใช้ · 5 วินาทีล่าสุด":"จำนวนการเรียกใช้ · 1 ชั่วโมงล่าสุด";updateUsagePeriodCount();drawUsageChart(period==="minute"?lastUsageBucketsMinute:period==="15s"?lastUsageBuckets15:period==="30s"?lastUsageBuckets30:period==="5s"?lastUsageBuckets5:lastUsageBucketsHour);};
+function updateUsagePeriodCount(){const count=(window.usagePeriodCounts||{}).hour||0;$("#usageAvgTop").textContent=count.toLocaleString("th-TH")+" ครั้ง";}
+$("#chartType").onchange=()=>drawUsageChart(lastUsageBuckets);window.addEventListener("resize",()=>{if(document.querySelector("#page-usage")?.classList.contains("active"))drawUsageChart(lastUsageBuckets);});$("#chartWindow").onchange=()=>{const period=$("#chartWindow").value;$("#chartHeading").textContent="จำนวนการเรียกใช้ · 1 ชั่วโมงล่าสุด";updateUsagePeriodCount();drawUsageChart(period==="10m"?lastUsageBuckets10m:period==="5m"?lastUsageBuckets5m:period==="15s"?lastUsageBuckets15:period==="30s"?lastUsageBuckets30:period==="5s"?lastUsageBuckets5:lastUsageBucketsHour);};
 let cachedLogs=[];
 const statusText={doing:'กำลังทำ',waiting:'รอ',done:'เสร็จแล้ว',error:'ผิดพลาด'};
 async function loadLogs(){try{const d=await api('/api/logs');cachedLogs=d.items||[];renderLogs();$('#logUpdated').textContent='อัปเดต '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#logUpdated').textContent='Log API: '+e.message;}}
 function renderLogs(){const box=$('#liveLog'),category=$('#logCategory').value,status=$('#logStatus').value;box.replaceChildren();const filtered=cachedLogs.filter(x=>(category==='all'||x.category===category)&&(status==='all'||(x.status||'doing')===status));if(!filtered.length){const empty=document.createElement('div');empty.className='log-empty';empty.textContent='ไม่มีรายการในหมวดหมู่/สถานะนี้';box.appendChild(empty);return;}for(const item of filtered){const row=document.createElement('div');row.className='log-row';const time=document.createElement('span');time.className='log-time';time.textContent=new Date(item.at).toLocaleTimeString('th-TH');const source=document.createElement('span');source.className='log-source';source.textContent=item.source||'System';const state=item.status||((item.level==='error')?'error':item.level==='success'?'done':'doing');const badge=document.createElement('span');badge.className='log-status '+state;badge.textContent=statusText[state]||'กำลังทำ';const message=document.createElement('span');message.className='log-message';message.textContent=item.message||'';row.append(time,source,badge,message);box.appendChild(row);}}
 $('#logCategory').onchange=renderLogs;$('#logStatus').onchange=renderLogs;
 const live=new EventSource('/api/log-stream');live.addEventListener('update',event=>{let data={};try{data=JSON.parse(event.data)}catch{};if(data.kind==='usage'){loadUsage();loadLogs();}else loadLogs();});live.onerror=()=>{$('#logUpdated').textContent='กำลังเชื่อมต่อ Live Stream ใหม่…';};
-document.querySelectorAll('.nav-chip').forEach(button=>button.addEventListener('click',()=>{const page=button.dataset.page;document.querySelectorAll('.nav-chip').forEach(x=>{const active=x===button;x.classList.toggle('active',active);x.setAttribute('aria-selected',String(active));});document.querySelectorAll('.page-panel').forEach(x=>x.classList.toggle('active',x.id==='page-'+page));if(page==='usage'){loadUsage();loadLogs();}else{load();}}));
-$('#resetContext').onclick=async()=>{const button=$('#resetContext');button.disabled=true;try{await api('/api/context/reset',{});await loadUsage();notice('MCP session estimate reset to 0 / 74K.');}catch(e){notice(e.message,false);}finally{button.disabled=false;}};
+document.querySelectorAll('.nav-chip').forEach(button=>button.addEventListener('click',()=>{const page=button.dataset.page;saveViewState(page);document.querySelectorAll('.nav-chip').forEach(x=>{const active=x===button;x.classList.toggle('active',active);x.setAttribute('aria-selected',String(active));});document.querySelectorAll('.page-panel').forEach(x=>x.classList.toggle('active',x.id==='page-'+page));if(page==='usage'){loadUsage();loadLogs();}else{load();}}));
+const viewStateKey='tunnelDashboardViewState';
+try{if('scrollRestoration' in history)history.scrollRestoration='manual';}catch{}
+function currentPage(){return document.querySelector('.nav-chip.active')?.dataset.page||'overview';}
+function saveViewState(page=currentPage()){try{sessionStorage.setItem(viewStateKey,JSON.stringify({page,scrollY:window.scrollY}));}catch{}}
+window.addEventListener('scroll',()=>saveViewState(),{passive:true});
+const savedViewState=(()=>{try{return JSON.parse(sessionStorage.getItem(viewStateKey)||'null');}catch{return null;}})();
+if(savedViewState?.page){
+ const savedChip=document.querySelector('.nav-chip[data-page="'+savedViewState.page+'"]');
+ if(savedChip){
+  document.querySelectorAll('.nav-chip').forEach(x=>{const active=x===savedChip;x.classList.toggle('active',active);x.setAttribute('aria-selected',String(active));});
+  document.querySelectorAll('.page-panel').forEach(x=>x.classList.toggle('active',x.id==='page-'+savedViewState.page));
+  if(savedViewState.page==='usage'){loadUsage();loadLogs();}
+ }
+ function restoreSavedScroll(){const y=Math.max(0,Number(savedViewState?.scrollY)||0);requestAnimationFrame(()=>window.scrollTo(0,y));}restoreSavedScroll();window.addEventListener('load',restoreSavedScroll,{once:true});window.addEventListener('pagehide',()=>saveViewState(),{capture:true});
+}
+$('#resetContext').onclick=async()=>{const button=$('#resetContext');button.disabled=true;try{await api('/api/context/reset',{});await loadUsage();notice('MCP session estimate reset to 0 / 132K.');}catch(e){notice(e.message,false);}finally{button.disabled=false;}};
+// EN/TH language switch; theme and language are stored independently.
+const translations=[
+['ศูนย์ควบคุม Remote ส่วนตัว','Private Remote Control Center'],
+['เชื่อมต่อเฉพาะเครื่องนี้','Local machine only'],['กำลังอ่านชื่อ Desktop…','Detecting desktop…'],
+['Usage Monitor + Live Log','Usage Monitor + Live Log'],['Overview + Settings','Overview + Settings'],
+['กำลังตรวจสอบระบบ…','Checking system…'],['กำลังเช็กสถานะ Tunnel และ Remote MCP','Checking Tunnel and Remote MCP status'],
+['ยังไม่มีข้อมูลสถานะ','No status data yet'],['▶ เริ่มทำงาน','▶ Start'],['↻ เริ่มใหม่','↻ Restart'],['■ หยุดทำงาน','■ Stop'],
+['กำลังตรวจสอบ','Checking'],['ทำงานปกติ','Running'],['หยุดอยู่','Stopped'],
+['Bridge ฝังใน Dashboard · ทำงาน','Bridge embedded · Running'],['Bridge ฝังใน Dashboard · พร้อมเริ่ม','Bridge embedded · Ready'],
+['MCP เดิมเชื่อมต่อได้','Existing MCP connected'],['ยังไม่ตั้งค่า Bridge','Bridge not configured'],
+['บันทึกแล้ว','Saved'],['ยังไม่มีคีย์','No key'],['สถิติการเรียกใช้เครื่องมือ Remote จริงจาก Bridge','Live statistics of Remote tool calls from the Bridge'],
+['LIVE · อัปเดตทุก 2 วินาที','LIVE · Updates every 2 seconds'],['เรียกใช้วันนี้','Calls today'],['เรียกใช้ในช่วงเวลา','Calls in selected period'],
+['สำเร็จวันนี้','Successful today'],['ผิดพลาดวันนี้','Errors today'],['จำนวนการเรียกใช้ · 1 ชั่วโมงล่าสุด','Tool calls · Last hour'],
+['แท่ง','Bar'],['เส้น','Line'],['พื้นที่','Area'],['เวลาเฉลี่ย','Average time'],
+['Local Bridge - เฉลี่ย 1h','Local Bridge - 1h average'],['Tunnel + Queue - ค่าประมาณ','Tunnel + Queue - Estimated'],
+['End-to-end - เฉลี่ย สะสม','End-to-end - Overall average'],['รอข้อมูล','Waiting for data'],
+['Tunnel Client Metrics','Tunnel Client metrics'],['Bridge = เวลา tool ฝั่ง - E2E = enqueue ถึง response - Tunnel = ค่าประมาณ รวม Queue','Bridge = tool execution time · E2E = enqueue to response · Tunnel = estimate including queue'],
+['Token ประเมินรวมวันนี้','Estimated tokens today'],['Input Token ประเมิน','Estimated input tokens'],['Output Token ประเมิน','Estimated output tokens'],
+['Context Budget (ประมาณการ Token วันนี้)','Context Budget (estimated tokens today)'],
+['เป็นค่าประมาณจากข้อมูล MCP Bridge ไม่ใช่ Context จริงของ ChatGPT','Estimated from MCP Bridge data; not actual ChatGPT context usage'],
+['Live Log · กำลังทำอะไรอยู่','Live Log · What is happening'],['สถานะงานแบบทันที: กำลังทำ · รอ · เสร็จ · ผิดพลาด','Live task status: Running · Waiting · Done · Error'],
+['ทุกหมวดหมู่','All categories'],['ทุกสถานะ','All statuses'],['กำลังทำ','Running'],['รอ','Waiting'],['เสร็จแล้ว','Done'],['ผิดพลาด','Error'],
+['กำลังรอเหตุการณ์…','Waiting for events…'],['ไม่มีรายการในหมวดหมู่/สถานะนี้','No entries for this category/status'],
+['แยกหมวดหมู่และสถานะได้ · รับเหตุการณ์แบบ Push ไม่ต้องรอรอบ Polling','Filter by category and status · Push events, no polling delay'],
+['เครื่องมือที่ใช้บ่อย','Frequently used tools'],['ยังไม่มีข้อมูลการเรียกใช้','No usage data yet'],
+['Token เป็นค่าประเมินจากขนาดข้อมูลเข้า/ออกของ MCP (ไม่ใช่ Token จริงของโมเดล) โดยไม่บันทึกเนื้อหาคำสั่ง','Token counts are estimates based on MCP input/output size, not actual model tokens. Command contents are not stored.'],
+['Private Dashboard · 127.0.0.1 · อัปเดตสถานะอัตโนมัติทุก 5 วินาที','Private Dashboard · 127.0.0.1 · Status refreshes every 5 seconds'],
+['เครื่องมือ Remote ที่ถูกรวมไว้ใน Dashboard โดยตรง','Remote tools integrated directly into the Dashboard'],
+['Bridge ฝังอยู่ในโฟลเดอร์ Dashboard','Bridge embedded in the Dashboard folder'],
+['หน้าจัดการภายในของ Tunnel Client สำหรับตรวจสอบรายละเอียดเพิ่มเติม','Tunnel Client admin interface for additional details'],
+['ตรวจสอบการตั้งค่า หรือกดเริ่มทำงาน','Check settings or click Start'],
+['ระบบเชื่อมต่อพร้อมแล้ว','All systems connected'],['Tunnel พร้อมใช้งาน','Tunnel ready'],['Tunnel ยังไม่ทำงาน','Tunnel is not running'],['Theme','ธีม'],['Language','ภาษา']
+];
+let currentLanguage='en';
+function tr(value){
+ for(const [th,en] of translations){if(currentLanguage==='en'&&value===th)return en;if(currentLanguage==='th'&&value===en)return th;}
+ const patterns=[
+ [/^ตรวจล่าสุด (.+)$/,'Last checked $1','ตรวจล่าสุด $1'],
+ [/^อัปเดต (.+)$/,'Updated $1','อัปเดต $1'],
+ [/^เวลาเฉลี่ย (.+)$/,'Average time $1','เวลาเฉลี่ย $1'],
+ [/^(\d+) ครั้ง$/,'$1 calls','$1 ครั้ง'],
+ [/^ส่งคำสั่งเริ่ม Tunnel แล้ว$/,'Start command sent to Tunnel','ส่งคำสั่งเริ่ม Tunnel แล้ว'],
+ [/^ส่งคำสั่งเริ่ม Tunnel ใหม่แล้ว$/,'Tunnel restart command sent','ส่งคำสั่งเริ่ม Tunnel ใหม่แล้ว'],
+ [/^ส่งคำสั่งหยุด Tunnel แล้ว$/,'Stop command sent to Tunnel','ส่งคำสั่งหยุด Tunnel แล้ว']
+ ];
+ for(const [re,en,th] of patterns){if(re.test(value))return value.replace(re,currentLanguage==='en'?en:th);}
+ return value;
+}
+function translateTree(root=document){
+ const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);const list=[];
+ while(walker.nextNode())list.push(walker.currentNode);
+ for(const node of list){const next=tr(node.nodeValue);if(next!==node.nodeValue)node.nodeValue=next;}
+ root.querySelectorAll?.('[aria-label],[title],[placeholder]').forEach(el=>{
+  for(const attr of ['aria-label','title','placeholder']){const val=el.getAttribute(attr);if(val){const next=tr(val);if(next!==val)el.setAttribute(attr,next);}}
+ });
+}
+const translationObserver=new MutationObserver(records=>records.forEach(rec=>{
+ if(rec.type==='characterData'){const next=tr(rec.target.nodeValue);if(next!==rec.target.nodeValue)rec.target.nodeValue=next;}
+ else rec.addedNodes.forEach(node=>{if(node.nodeType===Node.TEXT_NODE){const next=tr(node.nodeValue);if(next!==node.nodeValue)node.nodeValue=next;}else if(node.nodeType===Node.ELEMENT_NODE)translateTree(node);});
+}));
+translationObserver.observe(document.body,{subtree:true,childList:true,characterData:true});
+function setLanguage(value){
+ currentLanguage=value==='th'?'th':'en';document.documentElement.lang=currentLanguage;
+ document.querySelector('#languageSelect').value=currentLanguage;
+ localStorage.setItem('tunnelDashboardLanguage',currentLanguage);translateTree();
+}
+function setTheme(value){
+ const theme=value==='light'?'light':'dark';document.body.dataset.theme=theme;document.documentElement.style.colorScheme=theme;
+ document.querySelector('#themeSelect').value=theme;localStorage.setItem('tunnelDashboardTheme',theme);if(typeof drawUsageChart==='function'&&Array.isArray(lastUsageBuckets))drawUsageChart(lastUsageBuckets);
+}
+document.querySelector('#themeSelect').addEventListener('change',event=>setTheme(event.target.value));
+document.querySelector('#languageSelect').addEventListener('change',event=>setLanguage(event.target.value));
+setTheme(localStorage.getItem('tunnelDashboardTheme')||'dark');
+setLanguage(localStorage.getItem('tunnelDashboardLanguage')||'en');
 load();loadUsage();loadLogs();setInterval(load,5000);setInterval(loadUsage,5000);
 </script>
 </body>

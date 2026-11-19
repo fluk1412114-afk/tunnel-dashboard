@@ -1,7 +1,0 @@
-﻿const fs=require('fs');let h=fs.readFileSync('index.html','utf8');
-const old='max=Math.max(1,...values),scaleMax=max<=10?Math.max(1,Math.ceil(max)):Math.ceil(max/10)*10,pad=42,right=12,base=height-20,top=12,step=(width-pad-right)/Math.max(1,values.length-1),points=values.map((v,i)=>({x:pad+i*step,y:base-(v/scaleMax)*(base-top)}));';
-const neu='max=Math.max(0,...values),scaleMax=100,pad=42,right=12,base=height-20,top=12,step=(width-pad-right)/Math.max(1,values.length-1),points=values.map((v,i)=>({x:pad+i*step,y:base-(Math.min(100,Math.max(0,v))/scaleMax)*(base-top)}));';
-if(!h.includes(old))throw new Error('scale expression not found');h=h.replace(old,neu);
-const oldGrid='const gridSteps=Math.min(10,scaleMax);for(let i=0;i<=gridSteps;i++){const y=top+i*(base-top)/gridSteps,label=scaleMax-i*(scaleMax/gridSteps);ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(width-right,y);ctx.stroke();ctx.fillText(String(Math.round(label)),pad-8,y);}';
-const newGrid='for(let i=0;i<=10;i++){const y=top+i*(base-top)/10,label=100-i*10;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(width-right,y);ctx.stroke();ctx.fillText(String(label),pad-8,y);}';
-if(!h.includes(oldGrid))throw new Error('grid expression not found');h=h.replace(oldGrid,newGrid);fs.writeFileSync('index.html',h,'utf8');

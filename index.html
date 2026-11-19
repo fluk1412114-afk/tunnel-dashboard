@@ -337,14 +337,14 @@ body[data-theme="light"] .log-window{background:#111915!important;color:#d7e5da!
  </section>
 
 </main>
-<footer>Private Dashboard · 127.0.0.1 · อัปเดตสถานะอัตโนมัติทุก 5 วินาที</footer>
+<footer>Private Dashboard · 127.0.0.1 · อัปเดตสถานะอัตโนมัติทุก 10 วินาที</footer>
 </div>
 <script>
-const $=s=>document.querySelector(s);let busy=false;
+const $=s=>document.querySelector(s);let busy=false,latestStatus=null;
 function notice(t,ok=true){const n=$('#notice');n.textContent=t;n.className=ok?'notice-ok':'notice-err';}
 async function api(url,body){const r=await fetch(url,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined,cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error||'เกิดข้อผิดพลาด');return d;}
 function metric(id,text,ok){const e=$(id);e.textContent=text;e.className='tile-value '+(ok?'good':'bad');}
-async function load(){try{const d=await api('/api/status');$('#desktopName').textContent=d.hostname||'Desktop';const ready=!!d.ready,state=d.connectionState|| (ready?'Connected':'Disconnected');const labels={Connected:['Tunnel พร้อมใช้งาน','ระบบเชื่อมต่อพร้อมแล้ว','ทำงานปกติ'],Disconnected:['Tunnel ขาดการเชื่อมต่อ','ตรวจพบว่า Tunnel ไม่พร้อมใช้งาน','ขาดการเชื่อมต่อ'],Reconnecting:['กำลังเชื่อมต่อ Tunnel ใหม่','Auto Reconnect กำลังลองเชื่อมต่อกลับ · ครั้งที่ '+(d.reconnectAttempt||0)+'/'+(d.reconnectMaxAttempts||12),'กำลังเชื่อมต่อ'],Error:['Tunnel เกิดข้อผิดพลาด',d.lastTunnelError||'Auto Reconnect หยุดหลังลองครบจำนวนครั้ง','เกิดข้อผิดพลาด']};const view=labels[state]||labels.Disconnected;$('#dot').className='status-orb '+(ready?'good':state==='Reconnecting'?'connecting':'bad');$('#stateTitle').textContent=view[0];$('#stateDesc').textContent=view[1]+' · Auto Reconnect '+(d.autoReconnectEnabled?'ON':'OFF');$('#tunnelState').textContent=view[2];$('#tunnelState').className='tile-value '+(ready?'good':state==='Reconnecting'?'':'bad');metric('#credentialState',d.credentialConfigured?'บันทึกแล้ว':'ยังไม่มีคีย์',d.credentialConfigured);if(d.apiKeyMasked&&document.activeElement!==$('#apiKey')){$('#apiKey').value=d.apiKeyMasked;$('#apiKey').dataset.masked='true';}$('#pidState').textContent=d.pid||'—';if(document.activeElement!==$('#tunnelId'))$('#tunnelId').value=d.tunnelId||'';$('#lastCheck').textContent='ตรวจล่าสุด '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#stateTitle').textContent='ติดต่อ Dashboard ไม่ได้';$('#stateDesc').textContent=e.message;$('#dot').className='status-orb bad';}}
+async function load(){try{const d=await api('/api/status');latestStatus=d;$('#desktopName').textContent=d.hostname||'Desktop';const ready=!!d.ready,state=d.connectionState|| (ready?'Connected':'Disconnected');const labels={Connected:['Tunnel พร้อมใช้งาน','ระบบเชื่อมต่อพร้อมแล้ว','ทำงานปกติ'],Disconnected:['Tunnel ขาดการเชื่อมต่อ','ตรวจพบว่า Tunnel ไม่พร้อมใช้งาน','ขาดการเชื่อมต่อ'],Reconnecting:['กำลังเชื่อมต่อ Tunnel ใหม่','Auto Reconnect กำลังลองเชื่อมต่อกลับ · ครั้งที่ '+(d.reconnectAttempt||0)+'/'+(d.reconnectMaxAttempts||12),'กำลังเชื่อมต่อ'],Error:['Tunnel เกิดข้อผิดพลาด',d.lastTunnelError||'Auto Reconnect หยุดหลังลองครบจำนวนครั้ง','เกิดข้อผิดพลาด']};const view=labels[state]||labels.Disconnected;$('#dot').className='status-orb '+(ready?'good':state==='Reconnecting'?'connecting':'bad');$('#stateTitle').textContent=view[0];$('#stateDesc').textContent=view[1]+' · Auto Reconnect '+(d.autoReconnectEnabled?'ON':'OFF');$('#tunnelState').textContent=view[2];$('#tunnelState').className='tile-value '+(ready?'good':state==='Reconnecting'?'':'bad');metric('#credentialState',d.credentialConfigured?'บันทึกแล้ว':'ยังไม่มีคีย์',d.credentialConfigured);if(d.apiKeyMasked&&document.activeElement!==$('#apiKey')){$('#apiKey').value=d.apiKeyMasked;$('#apiKey').dataset.masked='true';}$('#pidState').textContent=d.pid||'—';if(document.activeElement!==$('#tunnelId'))$('#tunnelId').value=d.tunnelId||'';$('#lastCheck').textContent='ตรวจล่าสุด '+new Date().toLocaleTimeString('th-TH');}catch(e){$('#stateTitle').textContent='ติดต่อ Dashboard ไม่ได้';$('#stateDesc').textContent=e.message;$('#dot').className='status-orb bad';}}
 async function action(id,url,label){if(busy)return;busy=true;['#start','#restart','#stop'].forEach(x=>$(x).disabled=true);try{await api(url,{});notice(label);await load();}catch(e){notice(e.message,false);}finally{busy=false;['#start','#restart','#stop'].forEach(x=>$(x).disabled=false);}}
 $('#start').onclick=()=>action('#start','/api/start','ส่งคำสั่งเริ่ม Tunnel แล้ว');
 $('#restart').onclick=()=>action('#restart','/api/restart','ส่งคำสั่งเริ่ม Tunnel ใหม่แล้ว');
@@ -356,7 +356,7 @@ $('#apiKey').addEventListener('input',()=>{delete $('#apiKey').dataset.masked;})
 async function loadUsage(){
  try{
   const d=await api('/api/usage');
-  const status=await api('/api/status');
+  const status=latestStatus||await api('/api/status');
   $('#usageConnectedMachines').textContent=status.ready?'1 เครื่อง':'0 เครื่อง';
   $('#usageConnectedMachinesNote').textContent=status.ready?'Tunnel Client เครื่องนี้เชื่อมต่ออยู่':'Tunnel Client เครื่องนี้ยังไม่เชื่อมต่อ';
   $('#usageTotal').textContent=d.totalToday??0;
@@ -483,7 +483,7 @@ const translations=[
 ['แยกหมวดหมู่และสถานะได้ · รับเหตุการณ์แบบ Push ไม่ต้องรอรอบ Polling','Terminal output · auto refresh'],
 ['เครื่องมือที่ใช้บ่อย','Frequently used tools'],['ยังไม่มีข้อมูลการเรียกใช้','No usage data yet'],
 ['Token เป็นค่าประเมินจากขนาดข้อมูลเข้า/ออกของ MCP (ไม่ใช่ Token จริงของโมเดล) โดยไม่บันทึกเนื้อหาคำสั่ง','Token counts are estimates based on MCP input/output size, not actual model tokens. Command contents are not stored.'],
-['Private Dashboard · 127.0.0.1 · อัปเดตสถานะอัตโนมัติทุก 5 วินาที','Private Dashboard · 127.0.0.1 · Status refreshes every 5 seconds'],
+['Private Dashboard · 127.0.0.1 · อัปเดตสถานะอัตโนมัติทุก 10 วินาที','Private Dashboard · 127.0.0.1 · Status refreshes every 10 seconds'],
 ['เครื่องมือ Remote ที่ถูกรวมไว้ใน Dashboard โดยตรง','Remote tools integrated directly into the Dashboard'],
 ['Bridge ฝังอยู่ในโฟลเดอร์ Dashboard','Bridge embedded in the Dashboard folder'],
 ['หน้าจัดการภายในของ Tunnel Client สำหรับตรวจสอบรายละเอียดเพิ่มเติม','Tunnel Client admin interface for additional details'],
@@ -531,7 +531,7 @@ document.querySelector('#themeSelect').addEventListener('change',event=>setTheme
 document.querySelector('#languageSelect').addEventListener('change',event=>setLanguage(event.target.value));
 setTheme(localStorage.getItem('tunnelDashboardTheme')||'dark');
 setLanguage(localStorage.getItem('tunnelDashboardLanguage')||'en');
-load();loadUsage();loadLogs();setInterval(load,3000);setInterval(loadUsage,5000);setInterval(loadLogs,5000);
+load();loadUsage();loadLogs();setInterval(load,10000);setInterval(loadUsage,15000);setInterval(loadLogs,10000);
 </script>
 </body>
 </html>

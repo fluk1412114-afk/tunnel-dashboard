@@ -30,14 +30,16 @@ let busy=false;
 let actionBusy=false;
 let credentialMaskCache='',credentialMaskLoaded=false;
 let autoReconnectEnabled=false,reconnectTimer=null,reconnectAttempt=0,reconnecting=false,lastTunnelError='';
-const reconnectDelays=[2000,5000,10000,20000,30000,60000];
+let healthCheckInFlight=false;
+const reconnectDelays=[5000,10000,20000,40000,60000];
 async function saveReconnectPreference(){await fs.mkdir(STORE,{recursive:true});await fs.writeFile(RECONNECT_FILE,JSON.stringify({enabled:autoReconnectEnabled,updatedAt:new Date().toISOString()}),'utf8');}
 async function loadReconnectPreference(){try{const saved=JSON.parse(await fs.readFile(RECONNECT_FILE,'utf8'));autoReconnectEnabled=saved.enabled===true;}catch{autoReconnectEnabled=false;}}
 function cancelReconnect(){if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}reconnecting=false;reconnectAttempt=0;}
 function scheduleReconnect(reason='Tunnel connection lost'){
   if(!autoReconnectEnabled||reconnectTimer||reconnecting||actionBusy||busy)return;
   if(reconnectAttempt>=12){lastTunnelError='Auto Reconnect stopped after 12 unsuccessful attempts';logEvent('error',lastTunnelError);return;}
-  const delay=reconnectDelays[Math.min(reconnectAttempt,reconnectDelays.length-1)];
+  const baseDelay=reconnectDelays[Math.min(reconnectAttempt,reconnectDelays.length-1)];
+  const delay=Math.round(baseDelay*(0.8+Math.random()*0.4));
   reconnectAttempt++;
   logEvent('warning',reason+' · retry '+reconnectAttempt+'/12 in '+Math.round(delay/1000)+'s');
   reconnectTimer=setTimeout(async()=>{
@@ -46,6 +48,7 @@ function scheduleReconnect(reason='Tunnel connection lost'){
     reconnecting=true;
     try{
       if(await probe(TUNNEL_PORT)){reconnectAttempt=0;lastTunnelError='';await logEvent('success','Tunnel connection recovered');return;}
+      if(!autoReconnectEnabled||actionBusy)return;
       await logEvent('info','Auto Reconnect attempt '+reconnectAttempt+'/12');
       await startTunnel({automatic:true});
       reconnectAttempt=0;lastTunnelError='';
@@ -54,10 +57,13 @@ function scheduleReconnect(reason='Tunnel connection lost'){
   },delay);
 }
 setInterval(async()=>{
-  if(!autoReconnectEnabled||actionBusy||busy||reconnecting)return;
-  if(await probe(TUNNEL_PORT)){if(reconnectAttempt||reconnectTimer){cancelReconnect();lastTunnelError='';logEvent('success','Tunnel connection is healthy');}return;}
-  scheduleReconnect('Tunnel health check failed');
-},3000).unref?.();
+  if(!autoReconnectEnabled||actionBusy||busy||reconnecting||healthCheckInFlight)return;
+  healthCheckInFlight=true;
+  try{
+    if(await probe(TUNNEL_PORT)){if(reconnectAttempt||reconnectTimer){cancelReconnect();lastTunnelError='';logEvent('success','Tunnel connection is healthy');}return;}
+    scheduleReconnect('Tunnel health check failed');
+  }finally{healthCheckInFlight=false;}
+},10000).unref?.();
 const sseClients=new Set();
 let currentActivity={state:'waiting',message:'Dashboard started; waiting for activity',at:new Date().toISOString()};
 function pushUpdate(kind='logs'){const nl=String.fromCharCode(10),payload='event: update'+nl+'data: '+JSON.stringify({kind,at:new Date().toISOString()})+nl+nl;for(const client of sseClients){try{client.write(payload)}catch{sseClients.delete(client)}}}
@@ -89,18 +95,35 @@ async function probe(port,route='/readyz'){
     return route!='/readyz'||body.trim()==='ready';
   }catch{return false}
 }
+let serenaProbeAt=0,serenaProbeResult=null,serenaProbeInFlight=null;
 async function probeSerena(){
-  try{
-    const r=await fetch('http://127.0.0.1:38082/mcp',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':'2025-03-26'},
-      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'tunnel-dashboard-healthcheck',version:'1.0'}}}),
-      signal:AbortSignal.timeout(2500)
-    });
-    if(!r.ok)return false;
-    const body=await r.text();
-    return body.includes('"result"')&&body.includes('"protocolVersion"');
-  }catch{return false}
+  if(serenaProbeInFlight)return serenaProbeInFlight;
+  if(serenaProbeAt&&Date.now()-serenaProbeAt<30000)return serenaProbeResult;
+  serenaProbeInFlight=(async()=>{
+    try{
+      const r=await fetch('http://127.0.0.1:38082/mcp',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':'2025-03-26'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'tunnel-dashboard-healthcheck',version:'1.0'}}}),
+        signal:AbortSignal.timeout(2500)
+      });
+      if(!r.ok)return false;
+      const body=await r.text();
+      return body.includes('"result"')&&body.includes('"protocolVersion"');
+    }catch{return false}finally{serenaProbeAt=Date.now();}
+  })();
+  try{serenaProbeResult=await serenaProbeInFlight;return serenaProbeResult;}finally{serenaProbeInFlight=null;}
+}
+function classifyTunnelFailure(message,logText=''){
+  const evidence=(String(message||'')+'\n'+String(logText||'')).slice(-50000);
+  const match=evidence.match(/(?:http(?:_status|\s+status)?|status(?:_code)?|response\s+code)[^0-9]{0,16}(401|403|429|5\d{2})\b/i);
+  const code=match?Number(match[1]):/invalid api key|unauthori[sz]ed/i.test(evidence)?401:/forbidden|permission denied/i.test(evidence)?403:/rate.?limit|too many requests/i.test(evidence)?429:null;
+  if(code===401)return 'OpenAI rejected the API Key (HTTP 401). Check the saved key and its validity.';
+  if(code===403)return 'OpenAI denied access (HTTP 403). Check account, project, or Tunnel permissions.';
+  if(code===429)return 'OpenAI rate-limited the Tunnel request (HTTP 429). Automatic retries paused to avoid repeated rejection.';
+  if(code>=500&&code<=599)return 'OpenAI control plane returned HTTP '+code+'. Automatic retry will use backoff.';
+  if(/timeout|timed out|deadline exceeded/i.test(evidence))return 'Tunnel Client timed out contacting the OpenAI control plane. Check network connectivity; automatic retry will use backoff.';
+  return String(message||'Tunnel start failed');
 }
 function ps(script,input){
   return execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
@@ -176,7 +199,7 @@ async function ensureTunnelClientInstalled(){
 async function startTunnel({automatic=false}={}){
   if(busy)throw Error('Tunnel start is already in progress; duplicate process launch blocked');
   busy=true;
-  let key='';
+  let key='',logOffset=0;
   try{
     await ensureTunnelClientInstalled();
     await logEvent('info',automatic?'Auto Reconnect · checking local Tunnel Client port':'Start requested · checking local Tunnel Client port');
@@ -193,6 +216,7 @@ async function startTunnel({automatic=false}={}){
     await ensureBridgeProfile();
     key=await decryptKey();
     if(!key)throw Error('à¹„à¸¡à¹ˆà¸žà¸š API Key à¸—à¸µà¹ˆà¸šà¸±à¸™à¸—à¸¶à¸à¹„à¸§à¹‰ à¸à¸£à¸¸à¸“à¸²à¸šà¸±à¸™à¸—à¸¶à¸à¸„à¸µà¸¢à¹Œà¹ƒà¸«à¸¡à¹ˆà¹ƒà¸™à¸«à¸™à¹‰à¸² Dashboard');
+    logOffset=await fs.stat(LOGFILE).then(stat=>stat.size).catch(()=>0);
     const env={...process.env,CONTROL_PLANE_API_KEY:key};
     const args=['run','--profile-file',PROFILE,'--log.file',LOGFILE,'--log.format','json'];
     const p=spawn(EXE,args,{cwd:path.dirname(PROFILE),env,stdio:'ignore',windowsHide:true});
@@ -212,7 +236,18 @@ async function startTunnel({automatic=false}={}){
       await new Promise(r=>setTimeout(r,500));
     }
     throw Error('Tunnel Client à¸¢à¸±à¸‡à¹„à¸¡à¹ˆ Ready à¸ à¸²à¸¢à¹ƒà¸™ 20 à¸§à¸´à¸™à¸²à¸—à¸µ à¸•à¸£à¸§à¸ˆ Log: '+LOGFILE);
-  }catch(error){lastTunnelError=String(error?.message||error);await logEvent('error','Tunnel start failed: '+lastTunnelError.slice(0,220));throw error;}finally{
+  }catch(error){
+    const rawLog=await fs.readFile(LOGFILE).catch(()=>Buffer.alloc(0));
+    const recentLog=rawLog.subarray(Math.min(logOffset,rawLog.length)).toString('utf8');
+    lastTunnelError=classifyTunnelFailure(error?.message,recentLog);
+    if(/HTTP (401|403|429)/.test(lastTunnelError)){
+      autoReconnectEnabled=false;
+      await saveReconnectPreference().catch(()=>{});
+      await logEvent('warning','Auto Reconnect paused because OpenAI rejected or rate-limited the request');
+    }
+    await logEvent('error','Tunnel start failed: '+lastTunnelError.slice(0,220));
+    throw Error(lastTunnelError);
+  }finally{
     key='';
     busy=false;
   }
@@ -414,17 +449,17 @@ const app=http.createServer(async(req,res)=>{
       return send(res,200,await saveId(id));
     }
     if(req.method==='POST'&&req.url==='/api/start'){
-      if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
       try{autoReconnectEnabled=true;cancelReconnect();await saveReconnectPreference();await logEvent('info','Start Tunnel requested · Auto Reconnect enabled');const result=await startTunnel();await logEvent('success',result.alreadyRunning?'Tunnel already running':'Tunnel is ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
     }
     if(req.method==='POST'&&req.url==='/api/stop'){
-      if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
       try{autoReconnectEnabled=false;cancelReconnect();lastTunnelError='';await saveReconnectPreference();await logEvent('warning','Stop Tunnel requested · Auto Reconnect disabled');const result=await stopTunnel();await logEvent(result?'success':'error',result?'Tunnel stopped':'Tunnel stop failed');return send(res,200,{ok:result,autoReconnectEnabled:false});}finally{actionBusy=false;}
     }
     if(req.method==='POST'&&req.url==='/api/restart'){
-      if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
       try{autoReconnectEnabled=true;cancelReconnect();await saveReconnectPreference();await logEvent('info','Restart Tunnel requested · Auto Reconnect enabled');await stopTunnel();const result=await startTunnel();await logEvent('success','Tunnel restarted and ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
     }

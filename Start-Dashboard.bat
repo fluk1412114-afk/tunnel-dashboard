@@ -6,8 +6,8 @@ rem Prefer the portable Node.js runtime shipped with the release package.
 set "NODE_EXE=%~dp0runtime\node.exe"
 set "NPM_CMD=%~dp0runtime\npm.cmd"
 if not exist "%NODE_EXE%" (
-  for /f "delims=" %%N in ('where node 2^>nul') do if not defined SYSTEM_NODE set "SYSTEM_NODE=%%N"
-  if defined SYSTEM_NODE set "NODE_EXE=%SYSTEM_NODE%"
+  set "NODE_EXE="
+  for /f "delims=" %%N in ('where.exe node 2^>nul') do if not defined NODE_EXE set "NODE_EXE=%%N"
 )
 if not exist "%NODE_EXE%" (
   echo Node.js runtime is missing. Use the official portable release ZIP or install Node.js 22 LTS.
@@ -19,8 +19,8 @@ if not exist "%NODE_EXE%" (
 for %%D in ("%NODE_EXE%") do set "NODE_DIR=%%~dpD"
 set "PATH=%NODE_DIR%;%PATH%"
 if not exist "%NPM_CMD%" (
-  for /f "delims=" %%N in ('where npm 2^>nul') do if not defined SYSTEM_NPM set "SYSTEM_NPM=%%N"
-  if defined SYSTEM_NPM set "NPM_CMD=%SYSTEM_NPM%"
+  set "NPM_CMD="
+  for /f "delims=" %%N in ('where.exe npm.cmd 2^>nul') do if not defined NPM_CMD set "NPM_CMD=%%N"
 )
 
 if not exist "remote-mcp-bridge\node_modules\@modelcontextprotocol\client\package.json" (

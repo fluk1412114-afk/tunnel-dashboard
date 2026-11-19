@@ -33,7 +33,7 @@ function Test-ThisDashboardProcess($Owner) {
     if (-not $Owner.ExecutablePath -or -not $Owner.CommandLine) { return $false }
     $sameNode = [string]::Equals([IO.Path]::GetFileName($Owner.ExecutablePath), 'node.exe', [StringComparison]::OrdinalIgnoreCase)
     $command = $Owner.CommandLine.Replace('"', '')
-    $sameEntry = $command.IndexOf($Server, [StringComparison]::OrdinalIgnoreCase) -ge 0
+    $sameEntry = ($command.IndexOf($Server, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($command -match '(?i)server[.]mjs')
     return ($sameNode -and $sameEntry)
 }
 

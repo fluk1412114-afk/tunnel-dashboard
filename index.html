@@ -260,6 +260,9 @@ body[data-theme="light"] .token-speed strong{color:#0f9f75!important}
 .log-empty{font-family:Consolas,monospace!important;color:#819488!important;padding:22px 8px}
 body[data-theme="light"] .log-window{background:#111915!important;color:#d7e5da!important;border-color:#29352e!important}
 @media(max-width:640px){.log-row.terminal-line{grid-template-columns:72px 1fr 58px;gap:6px}.log-row.terminal-line .log-message{grid-column:1/-1;padding-left:2px}}
+.log-row.terminal-line{display:block;border:0;padding:0;margin:0}
+.log-command-entry{padding:7px 0;border-bottom:1px solid #ffffff12}
+.log-detail-meta{font:10px/1.5 Consolas,"Cascadia Code",monospace;color:#9eb2a4;overflow-wrap:anywhere;margin:2px 0 7px}
 </style>
 </head>
 <body>
@@ -424,26 +427,19 @@ async function loadLogs(){try{const d=await api('/api/logs');cachedLogs=d.items|
 function renderLogs(){
  const box=$('#liveLog'),category=$('#logCategory').value,status=$('#logStatus').value;
  box.replaceChildren();
- const filtered=cachedLogs.filter(x=>(category==='all'||x.category===category)&&(status==='all'||(x.status||'doing')===status));
- if(!filtered.length){const empty=document.createElement('div');empty.className='log-empty';empty.textContent='?????????????????????/????????';box.appendChild(empty);return;}
+ const filtered=cachedLogs.filter(x=>(category==='all'||x.category===category)&&(status==='all'||(x.status||'doing')===status)&&x.details);
+ if(!filtered.length){const empty=document.createElement('div');empty.className='log-empty';empty.textContent='ยังไม่มีคำสั่งหรือรายละเอียดการทำงาน';box.appendChild(empty);return;}
  for(const item of filtered){
-  const row=document.createElement('div');row.className='log-row terminal-line';
-  const time=document.createElement('span');time.className='log-time';time.textContent=new Date(item.at).toLocaleTimeString('th-TH');
-  const source=document.createElement('span');source.className='log-source';source.textContent=item.source||'System';
-  const state=item.status||((item.level==='error')?'error':item.level==='success'?'done':'doing');
-  const badge=document.createElement('span');badge.className='log-status '+state;badge.textContent=statusText[state]||'???????';
-  const message=document.createElement('div');message.className='log-message';message.textContent=item.message||'';
   const details=item.details;
-  if(details){
-   const panel=document.createElement('div');panel.className='log-details';
-   const label=document.createElement('div');label.className='log-detail-label';label.textContent=details.label||'รายละเอียดการทำงาน';
-   const value=document.createElement('pre');value.className='log-detail-value';
-   value.textContent=details.kind==='command'?(details.command||''):(details.path||'');
-   panel.append(label,value);
-   if(details.cwd){const location=document.createElement('div');location.className='log-detail-location';location.textContent='ตำแหน่งทำงาน: '+details.cwd;panel.append(location);}
-   message.append(panel);
-  }
-  row.append(time,source,badge,message);box.append(row);
+  const row=document.createElement('section');row.className='log-command-entry';
+  const panel=document.createElement('div');panel.className='log-details';
+  const label=document.createElement('div');label.className='log-detail-label';label.textContent=details.label||'คำสั่งที่รัน';
+  const meta=document.createElement('div');meta.className='log-detail-meta';meta.textContent=item.message||'';
+  const value=document.createElement('pre');value.className='log-detail-value';
+  value.textContent=details.kind==='command'?(details.command||''):(details.path||'');
+  panel.append(label,meta,value);
+  if(details.cwd){const location=document.createElement('div');location.className='log-detail-location';location.textContent='ตำแหน่งทำงาน: '+details.cwd;panel.append(location);}
+  row.append(panel);box.append(row);
  }
 }
 $('#logCategory').onchange=renderLogs;$('#logStatus').onchange=renderLogs;

@@ -1,0 +1,10 @@
+import fs from 'node:fs/promises';
+const p='C:/Project/tunnel-dashboard/patch-clarifications.mjs';
+let x=await fs.readFile(p,'utf8');
+const end=x.indexOf("'minute buckets response'");
+const start=x.lastIndexOf('s=rep(s,',end);
+const stop=x.indexOf('\n',end);
+if(start<0||stop<0)throw new Error('line not found');
+const line='s=rep(s,"    buckets,\\n    recent:","    buckets,\\n    minuteBuckets,\\n    recent:",\'minute buckets response\');';
+x=x.slice(0,start)+line+x.slice(stop);
+await fs.writeFile(p,x,'utf8');console.log('PATCH_LINE_FIXED');

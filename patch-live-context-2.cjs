@@ -1,0 +1,13 @@
+const fs=require('fs');
+let s=fs.readFileSync('server.mjs','utf8');
+const start=s.indexOf("  try{const raw=await fs.readFile(ACTIVITY_FILE");
+const end=s.indexOf("  try{const raw=await fs.readFile(LOGFILE",start);
+if(start<0||end<0) throw new Error('Cannot locate activity log block');
+const block="  try{\n    const raw=await fs.readFile(ACTIVITY_FILE,'utf8'),calls=new Map();\n    for(const line of lines(raw).slice(-240)){try{const x=JSON.parse(line);if(!x.tool)continue;const key=x.callId||('legacy-'+x.tool+'-'+x.at);const prior=calls.get(key)||{};calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at});}catch{}}\n    for(const x of calls.values()){const status=x.status||'doing',at=x.startedAt||x.at,startLabel=new Date(at).toLocaleTimeString('th-TH');const detail=status==='doing'?'กำลังทำงาน':status==='error'?'ผิดพลาด':'สำเร็จ';const duration=status==='doing'?'กำลังจับเวลา':(Number(x.durationMs)||0)+' ms';items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':'doing',message:'Tool: '+x.tool+' · เริ่ม '+startLabel+' · '+detail+' · '+duration});}\n  }catch{}\n";
+s=s.slice(0,start)+block+s.slice(end);
+s=s.replace('contextLimit:272000','contextLimit:74000').replace('272K (','74K (');
+fs.writeFileSync('server.mjs',s,'utf8');
+let h=fs.readFileSync('index.html','utf8');
+h=h.replaceAll('272,000','74,000').replaceAll('272000','74000').replaceAll('272K','74K');
+fs.writeFileSync('index.html',h,'utf8');
+console.log('PATCH_OK');

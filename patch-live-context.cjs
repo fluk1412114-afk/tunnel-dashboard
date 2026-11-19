@@ -1,0 +1,18 @@
+const fs=require('fs');
+let b=fs.readFileSync('remote-mcp-bridge/index.mjs','utf8');
+if(!b.includes("import { randomUUID } from 'node:crypto';")) b=b.replace("import { McpServer } from '@modelcontextprotocol/server';","import { randomUUID } from 'node:crypto';\nimport { McpServer } from '@modelcontextprotocol/server';");
+const re=/  const started = Date\.now\(\);\r?\n  const recordActivity = async \(status, durationMs = 0\) => \{.*?\};\r?\n  await recordActivity\('doing'\);/s;
+if(!re.test(b)) throw new Error('Bridge activity wrapper pattern not found');
+b=b.replace(re,"  const started = Date.now();\n  const startedAt = new Date().toISOString();\n  const callId = randomUUID();\n  const recordActivity = async (status, durationMs = 0) => { try { await fs.mkdir(path.dirname(ACTIVITY_FILE), { recursive: true }); await fs.appendFile(ACTIVITY_FILE, JSON.stringify({ at: new Date().toISOString(), startedAt, callId, tool: name, status, durationMs }) + '\\n', 'utf8'); } catch { } };\n  await recordActivity('doing');");
+fs.writeFileSync('remote-mcp-bridge/index.mjs',b,'utf8');
+let s=fs.readFileSync('server.mjs','utf8');
+const oldActivity=/  try\{const raw=await fs\.readFile\(ACTIVITY_FILE,'utf8'\);for\(const line of lines\(raw\)\.slice\(-120\)\)\{try\{const x=JSON\.parse\(line\);items\.push\(\{at:x\.at,source:'MCP'.*?\}\}catch\{\}\}catch\{\}/s;
+if(!oldActivity.test(s)) throw new Error('Server activity aggregation pattern not found');
+const newActivity="  try{\n    const raw=await fs.readFile(ACTIVITY_FILE,'utf8'),calls=new Map();\n    for(const line of lines(raw).slice(-240)){try{const x=JSON.parse(line);if(!x.tool)continue;const key=x.callId||('legacy-'+x.tool+'-'+x.at);const prior=calls.get(key)||{};calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at});}catch{}}\n    for(const x of calls.values()){const status=x.status||'doing',at=x.startedAt||x.at,startLabel=new Date(at).toLocaleTimeString('th-TH');const detail=status==='doing'?'กำลังทำงาน':status==='error'?'ผิดพลาด':'สำเร็จ';const duration=status==='doing'?'กำลังจับเวลา':(Number(x.durationMs)||0)+' ms';items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':'doing',message:'Tool: '+x.tool+' · เริ่ม '+startLabel+' · '+detail+' · '+duration});}\n  }catch{}";
+s=s.replace(oldActivity,newActivity);
+s=s.replace('contextLimit:272000','contextLimit:74000').replace('272K (','74K (');
+fs.writeFileSync('server.mjs',s,'utf8');
+let h=fs.readFileSync('index.html','utf8');
+h=h.replaceAll('272,000','74,000').replaceAll('272000','74000').replaceAll('272K','74K');
+fs.writeFileSync('index.html',h,'utf8');
+console.log('PATCH_OK');

@@ -1,0 +1,14 @@
+import fs from 'node:fs/promises';
+const root='C:/Project/tunnel-dashboard';
+const sp=root+'/server.mjs';
+let s=(await fs.readFile(sp,'utf8')).replace(/\r\n/g,'\n');
+const oldUsage="  try{const raw=await fs.readFile(USAGE_FILE,'utf8');for(const line of lines(raw).slice(-100)){try{const x=JSON.parse(line);items.push({at:x.at,source:'MCP',category:'mcp',level:x.outcome==='error'?'error':'success',status:x.outcome==='error'?'error':'done',message:'Tool call: '+x.tool+' · '+(x.durationMs||0)+' ms'});}catch{}}}catch{}\n";
+if(!s.includes(oldUsage))throw new Error('usage log block not found');
+s=s.replace(oldUsage,'');
+const oldTunnel="  try{const raw=await fs.readFile(LOGFILE,'utf8');for(const line of lines(raw.slice(-160000))){try{const x=JSON.parse(line);if(x.msg){const level=String(x.level||'info').toLowerCase();items.push({at:x.time||new Date().toISOString(),source:'Tunnel',category:'tunnel',level,status:stateFor(level),message:String(x.msg).slice(0,240)});}}catch{}}}catch{}\n";
+const newTunnel="  try{const raw=await fs.readFile(LOGFILE,'utf8');for(const line of lines(raw.slice(-160000))){try{const x=JSON.parse(line);if(x.msg){const message=String(x.msg);if(/dispatcher forwarded command to MCP server|OnStart hook (executing|executed)|starting control-plane poller|waiting for startup catalog before first control-plane poll/i.test(message))continue;const level=String(x.level||'info').toLowerCase();items.push({at:x.time||new Date().toISOString(),source:'Tunnel Client',category:'tunnel',level,status:stateFor(level),message:message.slice(0,240)});}}catch{}}}catch{}\n";
+if(!s.includes(oldTunnel))throw new Error('tunnel log block not found');
+s=s.replace(oldTunnel,newTunnel);
+await fs.copyFile(sp,sp+'.bak-20261119-logclean');
+await fs.writeFile(sp,s.replace(/\n/g,'\r\n'),'utf8');
+console.log('LOG_CLEANUP_PATCHED');

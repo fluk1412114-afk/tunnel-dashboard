@@ -1,0 +1,29 @@
+﻿# Local secrets and machine-specific files
+API_KEY.txt
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+
+# Local caches and dependencies
+.serena/
+**/node_modules/
+.cache/
+*.log
+
+# Backups and temporary patch artifacts
+*.bak
+*.bak-*
+*~
+.DS_Store
+Thumbs.db
+
+# Local runtime state
+*.pid
+
+# Redundant vendor archive (executables are included)
+remote-mcp-bridge/vendor/tunnel-client/*.zip

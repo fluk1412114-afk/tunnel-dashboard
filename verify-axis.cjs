@@ -1,0 +1,1 @@
+﻿const fs=require('fs'),vm=require('vm');const h=fs.readFileSync('index.html','utf8');const scripts=[...h.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)].map(x=>x[1]).filter(x=>x.trim());for(const s of scripts)new vm.Script(s);console.log('UI_JS_SYNTAX_OK');console.log('ADAPTIVE_GRID_OK',h.includes('const gridSteps=Math.min(10,scaleMax);for(let i=0;i<=gridSteps;i++)'));

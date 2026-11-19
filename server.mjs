@@ -1,0 +1,308 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import {watch} from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {fileURLToPath} from 'node:url';
+import {spawn,execFileSync} from 'node:child_process';
+
+const ROOT=path.dirname(fileURLToPath(import.meta.url));
+const HOST='127.0.0.1',PORT=3211,TUNNEL_PORT=25836;
+const PROFILE=path.join(process.env.APPDATA||'','tunnel-client','remote-mcp.yaml');
+const EXE=path.join(process.env.APPDATA||'','MCPAIPluginTunnelManagerFlutter','bin','tunnel-client.exe');
+const STORE=path.join(process.env.APPDATA||'','TunnelDashboard');
+const CREDENTIAL=path.join(STORE,'api-key.dpapi');
+const PIDFILE=path.join(STORE,'tunnel-client.pid');
+const LOGFILE=path.join(STORE,'tunnel-client.log');
+const USAGE_FILE=path.join(STORE,'usage.jsonl');
+const SESSION_USAGE_FILE=path.join(STORE,'session-usage.json');
+const ACTIVITY_FILE=path.join(STORE,'activity.jsonl');
+const EVENT_FILE=path.join(STORE,'dashboard-events.jsonl');
+const BRIDGE_ENTRY=path.join(ROOT,'remote-mcp-bridge','index.mjs');
+
+let busy=false;
+let actionBusy=false;
+const sseClients=new Set();
+let currentActivity={state:'waiting',message:'Dashboard started; waiting for activity',at:new Date().toISOString()};
+function pushUpdate(kind='logs'){const nl=String.fromCharCode(10),payload='event: update'+nl+'data: '+JSON.stringify({kind,at:new Date().toISOString()})+nl+nl;for(const client of sseClients){try{client.write(payload)}catch{sseClients.delete(client)}}}
+
+function send(res,code,body,type='application/json; charset=utf-8'){
+  res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
+  res.end(type.startsWith('application/json')?JSON.stringify(body):body);
+}
+function allowed(req){
+  const h=req.headers.host||'',o=req.headers.origin;
+  return ['127.0.0.1:3211','localhost:3211'].includes(h)&&(!o||['http://127.0.0.1:3211','http://localhost:3211'].includes(o));
+}
+async function readBody(req){
+  let raw='';
+  for await(const c of req){raw+=c;if(raw.length>8192)throw Error('Request too large')}
+  return JSON.parse(raw||'{}');
+}
+async function getTunnelId(){
+  const t=await fs.readFile(PROFILE,'utf8');
+  const m=t.match(/^\s*tunnel_id\s*:\s*["']?([^"'\r\n#]+)["']?\s*(?:#.*)?$/m);
+  if(!m)throw Error('à¹„à¸¡à¹ˆà¸žà¸š Tunnel ID à¹ƒà¸™ Profile');
+  return m[1].trim();
+}
+async function probe(port,route='/readyz'){
+  try{
+    const r=await fetch('http://127.0.0.1:'+port+route,{signal:AbortSignal.timeout(1200)});
+    if(!r.ok)return false;
+    const body=await r.text();
+    return route!='/readyz'||body.trim()==='ready';
+  }catch{return false}
+}
+async function probeSerena(){
+  try{
+    const r=await fetch('http://127.0.0.1:38082/mcp',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream','MCP-Protocol-Version':'2025-03-26'},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'tunnel-dashboard-healthcheck',version:'1.0'}}}),
+      signal:AbortSignal.timeout(2500)
+    });
+    if(!r.ok)return false;
+    const body=await r.text();
+    return body.includes('"result"')&&body.includes('"protocolVersion"');
+  }catch{return false}
+}
+function ps(script,input){
+  return execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
+    input,encoding:'utf8',windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,TUNNEL_DASHBOARD_EXE:EXE}
+  }).trim();
+}
+async function getPid(){
+  try{return Number((await fs.readFile(PIDFILE,'utf8')).trim())}catch{return 0}
+}
+async function encryptKey(key){
+  await fs.mkdir(STORE,{recursive:true});
+  const enc=ps("$ErrorActionPreference='Stop';$v=[Console]::In.ReadToEnd();$s=ConvertTo-SecureString $v -AsPlainText -Force;ConvertFrom-SecureString -SecureString $s",key);
+  if(!enc||enc.length<20)throw Error('à¸šà¸±à¸™à¸—à¸¶à¸ API Key à¹„à¸¡à¹ˆà¸ªà¸³à¹€à¸£à¹‡à¸ˆ');
+  await fs.writeFile(CREDENTIAL,enc+'\n',{encoding:'utf8',mode:0o600});
+}
+async function decryptKey(){
+  const script="$ErrorActionPreference='Stop';$v=[IO.File]::ReadAllText($env:TUNNEL_DASHBOARD_CREDENTIAL).Trim();$s=ConvertTo-SecureString -String $v;$p=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s);try{[Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($p))}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($p)}";
+  return execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
+    encoding:'utf8',windowsHide:true,env:{...process.env,TUNNEL_DASHBOARD_CREDENTIAL:CREDENTIAL},
+    stdio:['ignore','pipe','pipe']
+  }).trim();
+}
+async function stopTunnel(){
+  await logEvent('info','Stopping Tunnel Client process');
+  const pid=await getPid();
+  if(pid){
+    const check="$p=Get-Process -Id "+pid+" -ErrorAction SilentlyContinue; if($p -and $p.Path -ieq $env:TUNNEL_DASHBOARD_EXE){'MATCH'}else{'NO_MATCH'}";
+    let matches=false;
+    try{
+      matches=ps(check).trim()==='MATCH';
+    }catch{}
+    if(matches){
+      await logEvent('info','Stopping managed Tunnel Client PID '+pid+' (hidden process mode)');
+      try{execFileSync('taskkill.exe',['/PID',String(pid),'/T','/F'],{stdio:'ignore',windowsHide:true})}catch{}
+    }
+    await fs.rm(PIDFILE,{force:true});
+  }
+  for(let i=0;i<20;i++){
+    if(!(await probe(TUNNEL_PORT))){await logEvent('success','Tunnel Client stopped');return true;}
+    await new Promise(r=>setTimeout(r,300));
+  }
+  return !(await probe(TUNNEL_PORT));
+}
+async function startTunnel(){
+  await logEvent('info','Start requested · checking local Tunnel Client port');
+  if(await probe(TUNNEL_PORT)){await logEvent('info','Tunnel Client already listening; no new process created');return{ok:true,alreadyRunning:true};}
+  if(busy)throw Error('à¸à¸³à¸¥à¸±à¸‡à¸”à¸³à¹€à¸™à¸´à¸™à¸à¸²à¸£à¸­à¸¢à¸¹à¹ˆ');
+  busy=true;
+  let key='';
+  try{
+    await fs.mkdir(STORE,{recursive:true});
+    await logEvent('info','Applying embedded Remote MCP Bridge profile');
+    await ensureBridgeProfile();
+    key=await decryptKey();
+    if(!key)throw Error('à¹„à¸¡à¹ˆà¸žà¸š API Key à¸—à¸µà¹ˆà¸šà¸±à¸™à¸—à¸¶à¸à¹„à¸§à¹‰ à¸à¸£à¸¸à¸“à¸²à¸šà¸±à¸™à¸—à¸¶à¸à¸„à¸µà¸¢à¹Œà¹ƒà¸«à¸¡à¹ˆà¹ƒà¸™à¸«à¸™à¹‰à¸² Dashboard');
+    const env={...process.env,CONTROL_PLANE_API_KEY:key};
+    const args=['run','--profile-file',PROFILE,'--log.file',LOGFILE,'--log.format','json'];
+    const p=spawn(EXE,args,{cwd:path.dirname(PROFILE),env,detached:true,stdio:'ignore',windowsHide:true});
+    await logEvent('info','Tunnel Client spawned with detached + windowsHide; PID '+(p.pid||'pending'));
+    key='';
+    if(!p.pid)throw Error('Windows à¹„à¸¡à¹ˆà¸ªà¸²à¸¡à¸²à¸£à¸–à¸ªà¸£à¹‰à¸²à¸‡ Tunnel Client process à¹„à¸”à¹‰');
+    let exitInfo=null,launchError=null;
+    p.once('exit',(code,signal)=>{exitInfo={code,signal}});
+    p.once('error',e=>{launchError=e.message});
+    await fs.writeFile(PIDFILE,String(p.pid),{encoding:'utf8',mode:0o600});
+    p.unref();
+    await logEvent('waiting','Waiting for Tunnel Client readiness on port '+TUNNEL_PORT);
+    for(let i=0;i<40;i++){
+      if(await probe(TUNNEL_PORT)){await logEvent('success','Tunnel Client ready on port '+TUNNEL_PORT+' · PID '+p.pid);return{ok:true,pid:p.pid,logFile:LOGFILE};}
+      if(launchError)throw Error('Windows spawn error: '+launchError);
+      if(exitInfo)throw Error('Tunnel Client process exited early (code '+exitInfo.code+', signal '+exitInfo.signal+'). à¸•à¸£à¸§à¸ˆ Log: '+LOGFILE);
+      await new Promise(r=>setTimeout(r,500));
+    }
+    throw Error('Tunnel Client à¸¢à¸±à¸‡à¹„à¸¡à¹ˆ Ready à¸ à¸²à¸¢à¹ƒà¸™ 20 à¸§à¸´à¸™à¸²à¸—à¸µ à¸•à¸£à¸§à¸ˆ Log: '+LOGFILE);
+  }catch(error){await logEvent('error','Tunnel start failed: '+String(error?.message||error).slice(0,220));throw error;}finally{
+    key='';
+    busy=false;
+  }
+}
+async function logEvent(level,message){
+  const state=level==='error'?'error':level==='waiting'||level==='warning'?'waiting':level==='success'?'done':'doing';
+  currentActivity={state,message:String(message),at:new Date().toISOString()};
+  try{await fs.mkdir(STORE,{recursive:true});await fs.appendFile(EVENT_FILE,JSON.stringify({at:currentActivity.at,level,message,status:state})+String.fromCharCode(10),'utf8');}catch{}
+  pushUpdate('logs');
+}
+async function liveLogs(){
+  const items=[];
+  const lines=raw=>raw.replaceAll(String.fromCharCode(92)+'n',String.fromCharCode(10)).split(String.fromCharCode(10)).filter(Boolean);
+  const stateFor=level=>level==='error'?'error':level==='waiting'||level==='warning'?'waiting':level==='success'?'done':'doing';
+  try{const raw=await fs.readFile(EVENT_FILE,'utf8');for(const line of lines(raw).slice(-100)){try{const x=JSON.parse(line);items.push({at:x.at,source:'Dashboard',category:'dashboard',level:x.level,status:x.status||stateFor(x.level),message:x.message});}catch{}}}catch{}
+  try{
+    const raw=await fs.readFile(ACTIVITY_FILE,'utf8'),calls=new Map();
+    for(const line of lines(raw).slice(-240)){try{const x=JSON.parse(line);if(!x.tool)continue;const key=x.callId||('legacy-'+x.tool+'-'+x.at);const prior=calls.get(key)||{};calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at});}catch{}}
+    for(const x of calls.values()){const status=x.status||'doing',at=x.startedAt||x.at,startLabel=new Date(at).toLocaleTimeString('th-TH');const detail=status==='doing'?'กำลังทำงาน':status==='error'?'ผิดพลาด':'สำเร็จ';const duration=status==='doing'?'กำลังจับเวลา':(Number(x.durationMs)||0)+' ms';items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':'doing',message:'Tool: '+x.tool+' · เริ่ม '+startLabel+' · '+detail+' · '+duration});}
+  }catch{}
+  try{const raw=await fs.readFile(LOGFILE,'utf8');for(const line of lines(raw.slice(-160000))){try{const x=JSON.parse(line);if(x.msg){const message=String(x.msg);if(/dispatcher forwarded command to MCP server|OnStart hook (executing|executed)|starting control-plane poller|waiting for startup catalog before first control-plane poll/i.test(message))continue;const level=String(x.level||'info').toLowerCase();items.push({at:x.time||new Date().toISOString(),source:'Tunnel Client',category:'tunnel',level,status:stateFor(level),message:message.slice(0,240)});}}catch{}}}catch{}
+  if(actionBusy)items.push({at:currentActivity.at,source:'Dashboard',category:'dashboard',level:'info',status:currentActivity.state,message:currentActivity.message});
+  return items.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,120);
+}
+async function usageSummary(){
+  const now=Date.now(), second=now-1_000, minute=now-60_000, hour=now-60*60_000, localDay=value=>{const d=new Date(value);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}, day=localDay(now), windowStart=hour;
+  let rows=[];
+  try{
+    const raw=await fs.readFile(USAGE_FILE,'utf8');
+    rows=raw.replaceAll(String.fromCharCode(92)+'n',String.fromCharCode(10)).split(String.fromCharCode(10)).filter(Boolean).slice(-10000).map(line=>{try{return JSON.parse(line)}catch{return null}}).filter(Boolean);
+  }catch{}
+  const recent=rows.filter(x=>Number.isFinite(Date.parse(x.at)));
+  const today=recent.filter(x=>localDay(x.at)===day);
+  const lastSecond=recent.filter(x=>Date.parse(x.at)>=second);
+  const last15Seconds=recent.filter(x=>Date.parse(x.at)>=now-15_000);
+  const last30Seconds=recent.filter(x=>Date.parse(x.at)>=now-30_000);
+  const last5Seconds=recent.filter(x=>Date.parse(x.at)>=now-5_000);
+  const lastMinute=recent.filter(x=>Date.parse(x.at)>=minute);
+  const lastHour=recent.filter(x=>Date.parse(x.at)>=hour);
+  const last30=recent.filter(x=>Date.parse(x.at)>=windowStart);
+  const errors=today.filter(x=>x.outcome==='error').length;
+  const inputTokensToday=today.reduce((n,x)=>n+(Number(x.inputTokensEstimate)||0),0);
+  const outputTokensToday=today.reduce((n,x)=>n+(Number(x.outputTokensEstimate)||0),0);
+  const tokensToday=inputTokensToday+outputTokensToday;
+  let sessionUsage={inputTokens:0,outputTokens:0,totalTokens:0,startedAt:null};
+  try{sessionUsage=JSON.parse(await fs.readFile(SESSION_USAGE_FILE,'utf8'))}catch{}
+  const durations=today.map(x=>Number(x.durationMs)||0);
+  const counts={};
+  for(const item of today)counts[item.tool]=(counts[item.tool]||0)+1;
+  const topTools=Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([tool,count])=>({tool,count}));
+  const buckets=Array.from({length:60},(_,i)=>({minute:new Date(windowStart+(i+1)*60_000).toISOString(),count:0}));
+  for(const item of lastHour){const index=Math.min(59,Math.max(0,Math.floor((Date.parse(item.at)-windowStart)/60_000)));buckets[index].count++;}
+  const minuteBuckets=Array.from({length:60},(_,i)=>({second:new Date(minute+(i+1)*1000).toISOString(),count:0}));
+  for(const item of lastMinute){const index=Math.min(59,Math.max(0,Math.floor((Date.parse(item.at)-minute)/1000)));minuteBuckets[index].count++;}
+const secondBuckets=Array.from({length:10},(_,i)=>({millisecond:new Date(second+(i+1)*100).toISOString(),count:0}));
+  const fiveSecondStart=now-5_000;
+  const fiveSecondBuckets=Array.from({length:5},(_,i)=>({second:new Date(fiveSecondStart+(i+1)*1000).toISOString(),count:0}));
+  for(const item of last5Seconds){const index=Math.min(4,Math.max(0,Math.floor((Date.parse(item.at)-fiveSecondStart)/1000)));fiveSecondBuckets[index].count++;}
+  for(const item of lastSecond){const index=Math.min(9,Math.max(0,Math.floor((Date.parse(item.at)-second)/100)));secondBuckets[index].count++;}
+  return {
+    totalToday:today.length,
+    lastSecond:lastSecond.length,
+    last15Seconds:last15Seconds.length,
+    last30Seconds:last30Seconds.length,
+    last5Seconds:last5Seconds.length,
+    lastMinute:lastMinute.length,
+    lastHour:lastHour.length,
+    successToday:today.length-errors,
+    errorsToday:errors,
+    inputTokensToday,outputTokensToday,tokensToday,tokenEstimate:true,contextAvailable:true,contextUsed:Number(sessionUsage.totalTokens)||0,contextLimit:74000,contextBasis:'current_mcp_session_estimate',sessionStartedAt:sessionUsage.startedAt||null,contextNote:'ประมาณการ Token จากการใช้งาน MCP Bridge วันนี้ เทียบกับงบอ้างอิง 74K (ไม่ใช่ค่า Context จริงจาก ChatGPT)' ,
+    avgDurationMs:durations.length?Math.round(durations.reduce((a,b)=>a+b,0)/durations.length):0,
+    topTools,
+    buckets,
+    minuteBuckets,
+    secondBuckets,
+    fiveSecondBuckets,
+    recent:recent.slice(-20).reverse().map(x=>({at:x.at,tool:x.tool,durationMs:x.durationMs,outcome:x.outcome}))
+  };
+}
+async function status(){
+  const tunnelId=await getTunnelId();
+  const ready=await probe(TUNNEL_PORT);
+  const credentialConfigured=await fs.access(CREDENTIAL).then(()=>true).catch(()=>false);
+  const profileText=await fs.readFile(PROFILE,'utf8');
+  const bridgeConfigured=/mcp:\s*commands:/m.test(profileText)&&profileText.includes('node '+BRIDGE_ENTRY.replace(/\\/g,'/'));
+  const serenaReady=bridgeConfigured?null:await probeSerena();
+  const pid=ready?await getPid():0;
+  return{tunnelId,ready,running:ready,pid:pid||null,credentialConfigured,serenaReady,bridgeConfigured,hostname:os.hostname(),profile:'remote-mcp',logFile:LOGFILE};
+}
+async function ensureBridgeProfile(){
+  const original=await fs.readFile(PROFILE,'utf8');
+  const expected='node '+BRIDGE_ENTRY.replace(/\\/g,'/');
+  if(original.includes(expected)&&/mcp:\s*commands:/m.test(original))return{unchanged:true};
+  const match=/^mcp:\s*[\s\S]*$/m.exec(original);
+  if(!match)throw Error('à¹„à¸¡à¹ˆà¸žà¸šà¸ªà¹ˆà¸§à¸™ mcp à¹ƒà¸™ Tunnel Profile');
+  const backup=PROFILE+'.bak-bridge-'+new Date().toISOString().replace(/[:.]/g,'-');
+  await fs.copyFile(PROFILE,backup);
+  const block='mcp:\n  commands:\n    - channel: main\n      command: '+JSON.stringify(expected)+'\n';
+  const updated=original.slice(0,match.index)+block;
+  const tmp=PROFILE+'.tmp-'+process.pid;
+  await fs.writeFile(tmp,updated,{encoding:'utf8',flag:'wx'});
+  await fs.rename(tmp,PROFILE);
+  return{backup:path.basename(backup)};
+}
+async function saveId(id){
+  const original=await fs.readFile(PROFILE,'utf8'),current=await getTunnelId();
+  if(current===id)return{ok:true,unchanged:true,tunnelId:current};
+  const backup=PROFILE+'.bak-'+new Date().toISOString().replace(/[:.]/g,'-');
+  await fs.copyFile(PROFILE,backup);
+  const updated=original.replace(/^(\s*tunnel_id\s*:\s*)["']?[^"'\r\n#]+["']?(\s*(?:#.*)?)$/m,(_a,b,aft)=>b+JSON.stringify(id)+aft);
+  if(updated===original)throw Error('à¹à¸à¹‰à¹„à¸‚ Tunnel ID à¹„à¸¡à¹ˆà¸ªà¸³à¹€à¸£à¹‡à¸ˆ');
+  const tmp=PROFILE+'.tmp-'+process.pid;
+  await fs.writeFile(tmp,updated,{encoding:'utf8',flag:'wx'});
+  await fs.rename(tmp,PROFILE);
+  return{ok:true,tunnelId:id,backup:path.basename(backup)};
+}
+const app=http.createServer(async(req,res)=>{
+  if(!allowed(req))return send(res,403,{error:'Local access only'});
+  if(req.method==='GET'&&['/','/ui','/ui/'].includes(req.url))return send(res,200,await fs.readFile(path.join(ROOT,'index.html'),'utf8'),'text/html; charset=utf-8');
+  try{
+    if(req.method==='GET'&&req.url==='/api/status')return send(res,200,await status());
+    if(req.method==='GET'&&req.url==='/api/usage')return send(res,200,await usageSummary());
+    if(req.method==='POST'&&req.url==='/api/context/reset'){const reset={startedAt:new Date().toISOString(),inputTokens:0,outputTokens:0,totalTokens:0};await fs.mkdir(STORE,{recursive:true});await fs.writeFile(SESSION_USAGE_FILE,JSON.stringify(reset),'utf8');pushUpdate('usage');return send(res,200,{ok:true,...reset});}
+    if(req.method==='GET'&&req.url==='/api/logs')return send(res,200,{items:await liveLogs()});
+    if(req.method==='GET'&&req.url==='/api/log-stream'){
+      res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
+      const nl=String.fromCharCode(10);res.write('retry: 1000'+nl+nl);sseClients.add(res);res.write('event: update'+nl+'data: '+JSON.stringify({kind:'initial',at:new Date().toISOString()})+nl+nl);
+      const heartbeat=setInterval(()=>{try{res.write(': ping'+String.fromCharCode(10)+String.fromCharCode(10))}catch{}},15000);
+      req.on('close',()=>{clearInterval(heartbeat);sseClients.delete(res)});return;
+    }
+    if(req.method==='POST'&&req.url==='/api/credential'){
+      const b=await readBody(req),key=String(b.apiKey||'').trim();
+      if(key.length<20||key.length>4096)return send(res,400,{error:'API Key à¹„à¸¡à¹ˆà¸–à¸¹à¸à¸•à¹‰à¸­à¸‡'});
+      await encryptKey(key);
+      return send(res,200,{ok:true,credentialConfigured:true});
+    }
+    if(req.method==='POST'&&req.url==='/api/tunnel-id'){
+      const b=await readBody(req),id=String(b.tunnelId||'').trim();
+      if(!/^tunnel_[A-Za-z0-9_-]{8,120}$/.test(id))return send(res,400,{error:'à¸£à¸¹à¸›à¹à¸šà¸š Tunnel ID à¹„à¸¡à¹ˆà¸–à¸¹à¸à¸•à¹‰à¸­à¸‡'});
+      return send(res,200,await saveId(id));
+    }
+    if(req.method==='POST'&&req.url==='/api/start'){
+      if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      actionBusy=true;
+      try{await logEvent('info','Start Tunnel requested');const result=await startTunnel();await logEvent('success',result.alreadyRunning?'Tunnel already running':'Tunnel is ready');return send(res,200,result);}finally{actionBusy=false;}
+    }
+    if(req.method==='POST'&&req.url==='/api/stop'){
+      if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      actionBusy=true;
+      try{await logEvent('warning','Stop Tunnel requested');const result=await stopTunnel();await logEvent(result?'success':'error',result?'Tunnel stopped':'Tunnel stop failed');return send(res,200,{ok:result});}finally{actionBusy=false;}
+    }
+    if(req.method==='POST'&&req.url==='/api/restart'){
+      if(actionBusy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      actionBusy=true;
+      try{await logEvent('info','Restart Tunnel requested');await stopTunnel();const result=await startTunnel();await logEvent('success','Tunnel restarted and ready');return send(res,200,result);}finally{actionBusy=false;}
+    }
+    return send(res,404,{error:'Not found'});
+  }catch(e){
+    const safe=String(e?.message||'à¹€à¸à¸´à¸”à¸‚à¹‰à¸­à¸œà¸´à¸”à¸žà¸¥à¸²à¸”').replace(/sk-[A-Za-z0-9_-]+/g,'[REDACTED]').replace(/Bearer\s+\S+/gi,'Bearer [REDACTED]');
+    await logEvent('error',safe);
+    return send(res,500,{error:safe});
+  }
+});
+app.listen(PORT,HOST,async()=>{await fs.mkdir(STORE,{recursive:true}).catch(()=>{});try{watch(STORE,(_event,file)=>{const name=String(file||'');if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage');else if(name==='activity.jsonl'||name==='tunnel-client.log')pushUpdate('logs')})}catch{}console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT)});
+
+

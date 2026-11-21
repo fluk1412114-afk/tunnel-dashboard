@@ -4,21 +4,19 @@ A local-only Windows control center for OpenAI Tunnel, Remote MCP Bridge, and Se
 
 ## Guides
 
-- [คู่มือติดตั้งและใช้งานภาษาไทย](docs/MULTI-TUNNEL-USER-GUIDE.md)
+- **[คู่มือติดตั้งและใช้งานภาษาไทย](docs/INSTALL-AND-USER-GUIDE-TH.md)** — คู่มือหลัก เรียงตั้งแต่ดาวน์โหลด Source ZIP, ติดตั้ง Node.js, เริ่ม Dashboard, ตั้งค่า Tunnel/API Key, เตรียม Serena และตรวจสอบการเชื่อมต่อ
+- [คู่มือการใช้งานและสถานะ Multi-Tunnel](docs/MULTI-TUNNEL-USER-GUIDE.md)
 - [Multi-Tunnel architecture and delivery plan](docs/MULTI-TUNNEL-ARCHITECTURE.md) — design document; Multi-Tunnel is not implemented yet.
 
-## First-time setup on another Windows PC
+## First-time setup
 
-1. Download the latest `TunnelDashboard-Windows-x64-Node22-*.zip` from the GitHub Releases page and extract the entire folder.
-2. Double-click `Start-Dashboard.bat`. The release package includes its own portable Node.js runtime and preinstalled Remote MCP Bridge dependencies; no separate Node.js installation is required.
-3. Open **Overview + Settings**.
-4. Create or copy your Tunnel ID from [OpenAI Tunnel settings](https://platform.openai.com/settings/organization/tunnels), paste it into **Tunnel ID**, and save.
-5. Create an API Key at [OpenAI API Keys](https://platform.openai.com/api-keys), paste it into **OpenAI API Key**, and save. Use the API Key assigned for this device.
-6. Click **Start Tunnel**.
+**Important:** There is currently no published GitHub Release/Portable ZIP. For a first installation, use the private repository's [Source ZIP](https://github.com/fluk1412114-afk/tunnel-dashboard/archive/refs/heads/main.zip), install Node.js 22 LTS (includes npm), then run `Start-Dashboard.bat`. The launcher installs Bridge dependencies with `npm ci` when they are missing and opens the local Dashboard.
+
+After the Dashboard opens, save your Tunnel ID and device-specific OpenAI API Key in **Overview + Settings**. Serena setup can be started with **ติดตั้ง / อัปเดต Serena** (this also installs uv if needed), or it will be prepared automatically when Start Tunnel is requested. The Tunnel Client is copied into the per-user application folder on first start.
+
+See the [full Thai installation and user guide](docs/INSTALL-AND-USER-GUIDE-TH.md) for the exact order, developer setup, optional auto-start, verification, and troubleshooting.
 
 Keep the extracted application folder in a stable location. Each Windows PC stores its API Key locally using Windows DPAPI and must be configured with its own Tunnel ID and API Key. Do not copy a configured credential file or Tunnel profile from another PC.
-
-For developers running directly from a source checkout, Node.js 22 LTS (or newer supported Node.js 22 release) and npm are still required; `Start-Dashboard.bat` can use the system installation as a fallback.
 
 ## Security and local storage
 

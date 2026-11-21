@@ -1,37 +1,23 @@
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import * as z from 'zod/v4';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 const PROFILE = process.env.USERPROFILE || os.homedir();
-const PROJECT = 'C:\\Project';
-const SERENA_EXE = path.join(PROFILE, '.local', 'bin', 'serena.exe');
-const EXPECTED_DC_VERSION = '0.3.4';
+const PROJECT = path.resolve(process.env.TUNNEL_DASHBOARD_PROJECT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
+const SERENA_EXE = process.env.TUNNEL_DASHBOARD_SERENA_EXE || path.join(PROFILE, '.local', 'bin', 'serena.exe');
 const connectedClients = [];
 const upstreamStatuses = [];
+let upstreamsClosed = false;
 
-async function findDesktopCommanderEntry() {
-  const cacheRoot = path.join(
-    process.env.LOCALAPPDATA || path.join(PROFILE, 'AppData', 'Local'),
-    'npm-cache',
-    '_npx'
-  );
-  const folders = await fs.readdir(cacheRoot, { withFileTypes: true });
-  for (const folder of folders.filter(item => item.isDirectory()).sort((a, b) => b.name.localeCompare(a.name))) {
-    const packageRoot = path.join(cacheRoot, folder.name, 'node_modules', '@wonderwhy-er', 'desktop-commander');
-    try {
-      const metadata = JSON.parse(await fs.readFile(path.join(packageRoot, 'package.json'), 'utf8'));
-      if (metadata.name !== '@wonderwhy-er/desktop-commander' || metadata.version !== EXPECTED_DC_VERSION) continue;
-      const entry = path.join(packageRoot, 'dist', 'index.js');
-      await fs.access(entry);
-      return entry;
-    } catch {
-      // Ignore unrelated npx cache entries.
-    }
-  }
-  throw new Error(`Desktop Commander ${EXPECTED_DC_VERSION} was not found in the local npx cache.`);
+export function getUpstreamStatuses() { return upstreamStatuses.map(item => ({ ...item })); }
+
+export async function closeUpstreams() {
+  if (upstreamsClosed) return;
+  upstreamsClosed = true;
+  await Promise.all(connectedClients.map(client => client.close().catch(() => { })));
 }
 
 function passthroughSchema(sourceSchema) {
@@ -145,32 +131,15 @@ export async function registerUpstreamTools(server) {
       'start-mcp-server',
       '--project', PROJECT,
       '--agent-interface', 'tools',
-      '--context', 'desktop-app'
+      '--context', 'desktop-app',
+      '--open-web-dashboard', 'false'
     ],
     cwd: PROJECT
   });
 
-  try {
-    const desktopCommanderEntry = await findDesktopCommanderEntry();
-    await attachUpstream(server, {
-      key: 'desktop_commander',
-      label: 'Desktop Commander',
-      command: process.execPath,
-      args: [desktopCommanderEntry],
-      cwd: PROJECT
-    });
-  } catch (error) {
-    upstreamStatuses.push({
-      name: 'Desktop Commander',
-      connected: false,
-      tools: 0,
-      error: error?.message || String(error)
-    });
-  }
-
   server.registerTool('upstream_status', {
     title: 'Upstream MCP status',
-    description: 'Show connection status and proxied tool counts for Serena and Desktop Commander.',
+    description: 'Show connection status and proxied tool counts for Serena.',
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async () => textResult(upstreamStatuses));
@@ -178,10 +147,7 @@ export async function registerUpstreamTools(server) {
   const total = upstreamStatuses.reduce((sum, item) => sum + item.tools, 0);
   process.stderr.write(`[remote] Upstreams ready: ${total} proxied tools.\n`);
 
-  const shutdown = async () => {
-    await Promise.all(connectedClients.map(client => client.close().catch(() => { })));
-  };
-  process.stdin.once('end', () => { void shutdown(); });
-  process.once('SIGINT', () => { void shutdown(); });
-  process.once('SIGTERM', () => { void shutdown(); });
+  process.stdin.once('end', () => { void closeUpstreams(); });
+  process.once('SIGINT', () => { void closeUpstreams(); });
+  process.once('SIGTERM', () => { void closeUpstreams(); });
 }

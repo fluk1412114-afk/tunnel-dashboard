@@ -1,0 +1,42 @@
+﻿# Tunnel Dashboard (TD) ? project structure
+
+## One project root
+
+The project root is D:\WATIT\Downloads\tunnel-dashboard-main. The folder name is intentionally kept stable because the live Tunnel profile, Windows startup tasks, and Serena project configuration refer to this path. The product/project name shown to users is **Tunnel Dashboard (TD)**.
+
+## Components
+
+| Component | Location | Responsibility |
+|---|---|---|
+| Dashboard UI | index.html | Browser interface, status, settings, usage, and live logs |
+| Dashboard API / coordinator | server.mjs | Local HTTP API, Tunnel lifecycle, health, logs, and Bridge configuration |
+| Remote MCP Bridge | remote-mcp-bridge/ | Internal MCP server, native tools, upstream aggregation, and bundled Tunnel Client assets |
+| Serena upstream | Local user installation | Project-aware coding tools launched by the Bridge over stdio |
+| Desktop shell prototype | apps/desktop/ | Tauri/Vite scaffold; not yet the active frontend or process supervisor |
+| Scripts and docs | scripts/, docs/ | Startup, packaging, maintenance, and architecture documentation |
+
+## Repository layout
+
+| Folder | Purpose |
+|---|---|
+| `apps/` | Desktop-shell prototype and app-specific source |
+| `docs/` | Architecture and project documentation |
+| `remote-mcp-bridge/` | Bridge runtime source, lockfile, vendor assets, and dependencies |
+| `scripts/` | Supported startup, watchdog, packaging, and installation scripts |
+| `skills/` | Project-integrated skills and their own dependencies |
+| `.agents/` | Agent instructions and local development skills |
+| `.serena/` | Local Serena cache and project memories; machine-local state |
+| `.portable-build/`, `dist/` | Generated portable-build and release output |
+| `_maintenance/` | Historical backups, one-off patches, tests, and scratch files; not runtime inputs |
+
+Keep the root limited to the active entry points (`index.html`, `server.mjs`, `Start-Dashboard.bat`, and project metadata). Historical copies belong under `_maintenance/backups/`; never run scripts from `_maintenance/` during normal startup.
+## Runtime relationship
+
+server.mjs serves the Dashboard and coordinates the local Tunnel Client. The Tunnel Client launches the configured Node.js executable with remote-mcp-bridge/index.mjs as its argument; the Bridge runs as a separate stdio MCP process and starts/aggregates the local Serena upstream. This process separation is required by the MCP stdio transport; it does not mean these are separate user-facing projects.
+
+Keep remote-mcp-bridge/ as an internal module with its own package.json and lockfile. Do not flatten its files into the project root or launch a second copy manually while the Tunnel Client owns the Bridge process.
+
+## Data and safety boundaries
+
+Credentials, Tunnel profiles, usage counters, and operational logs stay in the Windows user profile under AppData/LocalAppData. They are not part of the project source. A folder relocation must be treated as a coordinated migration and verified against the Tunnel profile, scheduled tasks, Serena configuration, and all launch scripts.
+

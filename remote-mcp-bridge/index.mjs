@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/server';
-import { serveStdio } from '@modelcontextprotocol/server/stdio';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import net from 'node:net';
 import * as z from 'zod/v4';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -8,11 +9,12 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { registerUpstreamTools } from './upstreams.mjs';
+import { appendRotatingJsonl } from './activity-log.mjs';
+import { registerUpstreamTools, closeUpstreams, getUpstreamStatuses } from './upstreams.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
-const PROJECT = 'C:\\Project';
+const PROJECT = path.resolve(process.env.TUNNEL_DASHBOARD_PROJECT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
 const META_ROOT = path.join(PROFILE, '.agents', 'skills', 'meta');
 const ALLOWED_ROOTS = [
   PROJECT,
@@ -39,41 +41,55 @@ try {
 function buildActivityDetails(name, args) {
   const input = args?.[0] && typeof args[0] === 'object' ? args[0] : {};
   const toolName = String(name).split('__').at(-1);
+  if (toolName === 'work_trace') return { kind: 'work-trace', action: String(input.action || ''), goal: String(input.goal || '').slice(0, 1000), summary: String(input.summary || '').slice(0, 2000), rationale: String(input.rationale || '').slice(0, 1500) };
   const rawPath = input.path || input.file_path || input.relative_path;
   const filePath = typeof rawPath === 'string' ? rawPath.slice(0, 1200) : '';
-  if (['run_powershell', 'execute_shell_command', 'start_process'].includes(toolName)) {
-    const command = String(input.command || '')
+  if (['run_powershell', 'run_powershell_batch', 'execute_shell_command', 'start_process'].includes(toolName)) {
+    const command = String(input.command || (Array.isArray(input.commands) ? input.commands.join(String.fromCharCode(10)) : ''))
       .replace(/(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]')
       .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]')
       .replace(/((?:--?|\/)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s+)(?:"[^"]*"|'[^']*'|[^\s]+)/gi, '$1[REDACTED]')
       .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED]')
       .slice(0, 5000);
-    return { kind: 'command', label: 'คำสั่งที่รัน', command, cwd: String(input.cwd || PROJECT).slice(0, 1200) };
+    return { kind: 'command', label: 'เธเธณเธชเธฑเนเธเธ—เธตเนเธฃเธฑเธ', command, cwd: String(input.cwd || PROJECT).slice(0, 1200) };
   }
   if (['read_file', 'read_multiple_files'].includes(toolName)) {
     const paths = Array.isArray(input.paths) ? input.paths : [filePath];
-    return { kind: 'file', action: 'read', label: 'อ่านไฟล์', path: paths.filter(Boolean).map(value => String(value).slice(0, 1200)).join('\n') };
+    return { kind: 'file', action: 'read', label: 'เธญเนเธฒเธเนเธเธฅเน', path: paths.filter(Boolean).map(value => String(value).slice(0, 1200)).join('\n') };
   }
-  if (['write_file', 'create_text_file'].includes(toolName)) return { kind: 'file', action: 'write', label: 'เขียนไฟล์', path: filePath };
-  if (['edit_block', 'replace_content', 'replace_in_files'].includes(toolName)) return { kind: 'file', action: 'edit', label: 'แก้ไขไฟล์', path: filePath || 'ไฟล์ในโปรเจกต์' };
-  if (['list_directory', 'list_dir'].includes(toolName)) return { kind: 'directory', action: 'list', label: 'ดูรายการในโฟลเดอร์', path: filePath || '.' };
-  if (toolName === 'create_directory') return { kind: 'directory', action: 'create', label: 'สร้างโฟลเดอร์', path: filePath };
-  if (toolName === 'move_file') return { kind: 'file', action: 'move', label: 'ย้ายไฟล์', path: String(input.source || '') + '\n-> ' + String(input.destination || '') };
+  if (['write_file', 'create_text_file'].includes(toolName)) return { kind: 'file', action: 'write', label: 'เน€เธเธตเธขเธเนเธเธฅเน', path: filePath };
+  if (['edit_block', 'replace_content', 'replace_in_files'].includes(toolName)) return { kind: 'file', action: 'edit', label: 'เนเธเนเนเธเนเธเธฅเน', path: filePath || 'เนเธเธฅเนเนเธเนเธเธฃเน€เธเธเธ•เน' };
+  if (['list_directory', 'list_dir'].includes(toolName)) return { kind: 'directory', action: 'list', label: 'เธ”เธนเธฃเธฒเธขเธเธฒเธฃเนเธเนเธเธฅเน€เธ”เธญเธฃเน', path: filePath || '.' };
+  if (toolName === 'create_directory') return { kind: 'directory', action: 'create', label: 'เธชเธฃเนเธฒเธเนเธเธฅเน€เธ”เธญเธฃเน', path: filePath };
+  if (toolName === 'move_file') return { kind: 'file', action: 'move', label: 'เธขเนเธฒเธขเนเธเธฅเน', path: String(input.source || '') + '\n-> ' + String(input.destination || '') };
   return null;
 }
+let activeToolCalls = 0;
+let activeTrace = null;
+let draining = false;
 const registerTool = server.registerTool.bind(server);
 server.registerTool = (name, config, handler) => registerTool(name, config, async (...args) => {
+  if (draining) return { isError: true, content: [{ type: 'text', text: 'Bridge is draining for CDP handover; retry on the active Bridge.' }] };
+  activeToolCalls++;
   const started = Date.now();
   const startedAt = new Date().toISOString();
   const callId = randomUUID();
-  const details = buildActivityDetails(name, args);
-  const recordActivity = async (status, durationMs = 0) => { try { await fs.mkdir(path.dirname(ACTIVITY_FILE), { recursive: true }); await fs.appendFile(ACTIVITY_FILE, JSON.stringify({ at: new Date().toISOString(), startedAt, callId, tool: name, status, durationMs, ...(details ? { details } : {}) }) + '\n', 'utf8'); } catch { } };
+  const input = args?.[0] && typeof args[0] === 'object' ? args[0] : {};
+  if (name === 'work_trace' && input.action === 'start' && !activeTrace && String(input.goal || '').trim()) {
+    activeTrace = { traceId: callId, goal: String(input.goal).trim().slice(0, 1000), startedAt, lastCallId: null, pendingStart: true };
+  }
+  const traceContext = activeTrace;
+  const traceId = traceContext?.traceId || callId;
+  const parentId = traceContext?.lastCallId || null;
+  let details = buildActivityDetails(name, args);
+  const recordActivity = async (status, durationMs = 0, outputChunk = '') => { try { await appendRotatingJsonl(ACTIVITY_FILE, JSON.stringify({ at: new Date().toISOString(), startedAt, callId, traceId, ...(parentId ? { parentId } : {}), tool: name, status, durationMs, ...(details && status === 'doing' ? { details } : {}), ...(outputChunk ? { outputChunk } : {}) }) + String.fromCharCode(10)); } catch { } };
+  const onPowerShellOutput = (stream, chunk) => { if (!details || details.kind !== 'command') return; const clean = String(chunk).replace(/(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]').replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]').replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED]'); if (clean) void recordActivity('streaming', 0, '[' + stream + '] ' + clean); };
   await recordActivity('doing');
   const inputChars = Buffer.byteLength(JSON.stringify(args) || '', 'utf8');
   let outputChars = 0;
   let outcome = 'success';
   try {
-    const result = await handler(...args);
+    const result = await handler(...args, onPowerShellOutput);
     if (result?.isError) outcome = 'error';
     const outputText = Array.isArray(result?.content) ? result.content.filter(item => item?.type === 'text').map(item => String(item.text || '')).join(' ') : '';
     outputChars = Buffer.byteLength(outputText, 'utf8');
@@ -82,12 +98,18 @@ server.registerTool = (name, config, handler) => registerTool(name, config, asyn
     outcome = 'error';
     throw error;
   } finally {
+    activeToolCalls = Math.max(0, activeToolCalls - 1);
     try { const session = JSON.parse(await fs.readFile(SESSION_USAGE_FILE, 'utf8')); session.inputTokens=(Number(session.inputTokens)||0)+Math.ceil(inputChars/4); session.outputTokens=(Number(session.outputTokens)||0)+Math.ceil(outputChars/4); session.totalTokens=session.inputTokens+session.outputTokens; await fs.writeFile(SESSION_USAGE_FILE,JSON.stringify(session),'utf8'); } catch { }
     await recordActivity(outcome === 'error' ? 'error' : 'done', Date.now() - started);
+    if (traceContext && activeTrace === traceContext && name !== 'work_trace' || traceContext && activeTrace === traceContext && input.action !== 'end') traceContext.lastCallId = callId;
+    if (name === 'work_trace' && input.action === 'end' && activeTrace === traceContext) activeTrace = null;
     try {
       await fs.mkdir(path.dirname(USAGE_FILE), { recursive: true });
       await fs.appendFile(USAGE_FILE, JSON.stringify({
         at: new Date().toISOString(),
+        callId,
+        traceId,
+        ...(parentId ? { parentId } : {}),
         tool: name,
         durationMs: Date.now() - started,
         inputTokensEstimate: Math.ceil(inputChars / 4),
@@ -122,7 +144,7 @@ async function safePath(input, mustExist = false) {
 }
 function textResult(value) { return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] }; }
 function errorResult(error) { return { isError: true, content: [{ type: 'text', text: String(error?.message || error) }] }; }
-async function runPowerShell(command, cwd = PROJECT, timeoutMs = 30000, extraEnv = {}) {
+async function runPowerShell(command, cwd = PROJECT, timeoutMs = 30000, extraEnv = {}, onOutput = () => {}) {
   const working = await safePath(cwd, true);
   return await new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'RemoteSigned', '-Command', command], {
@@ -130,8 +152,8 @@ async function runPowerShell(command, cwd = PROJECT, timeoutMs = 30000, extraEnv
     });
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
-    child.stdout.on('data', d => { stdout = (stdout + d).slice(-24000); });
-    child.stderr.on('data', d => { stderr = (stderr + d).slice(-12000); });
+    child.stdout.on('data', d => { stdout = (stdout + d).slice(-24000); onOutput('stdout', d); });
+     child.stderr.on('data', d => { stderr = (stderr + d).slice(-12000); onOutput('stderr', d); });
     const timer = setTimeout(() => { child.kill(); reject(new Error(`PowerShell timed out after ${timeoutMs} ms`)); }, timeoutMs);
     child.on('error', e => { clearTimeout(timer); reject(e); });
     child.on('close', code => { clearTimeout(timer); resolve({ exitCode: code, stdout, stderr }); });
@@ -155,6 +177,39 @@ async function desktopAction(action, options = {}) {
   });
 }
 
+let cdpBrowser = null;
+let cdpEndpoint = null;
+let cdpConnectPromise = null;
+function clearCdpBrowser(browser) {
+  if (!browser || cdpBrowser === browser) {
+    cdpBrowser = null;
+    cdpEndpoint = null;
+  }
+}
+async function getCdpBrowser() {
+  if (cdpBrowser?.isConnected()) return cdpBrowser;
+  if (cdpConnectPromise) return cdpConnectPromise;
+  cdpConnectPromise = (async () => {
+    const req = createRequire(path.join(META_ROOT, 'package.json'));
+    const { chromium } = req('playwright');
+    const { findCdpEndpoint } = req(path.join(META_ROOT, 'scripts', 'find-cdp-endpoint.js'));
+    const endpoint = await findCdpEndpoint();
+    const browser = await chromium.connectOverCDP(endpoint, { timeout: 10000 });
+    cdpBrowser = browser;
+    cdpEndpoint = endpoint;
+    browser.on('disconnected', () => clearCdpBrowser(browser));
+    return browser;
+  })();
+  try {
+    return await cdpConnectPromise;
+  } finally {
+    cdpConnectPromise = null;
+  }
+}
+function getCdpPages(browser) {
+  return browser.contexts().flatMap(context => context.pages());
+}
+
 server.registerTool('system_info', { description: 'Read basic Windows system, user, Node.js and memory information.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => textResult({ platform: os.platform(), release: os.release(), hostname: os.hostname(), user: USER, node: process.version, cwd: process.cwd(), totalMemory: os.totalmem(), freeMemory: os.freemem() }));
 
 server.registerTool('list_directory', { description: 'List files and folders inside approved user folders or C:\\Project.', inputSchema: z.object({ path: z.string() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, true); const entries = await fs.readdir(target, { withFileTypes: true }); return textResult(await Promise.all(entries.map(async e => { const full = path.join(target, e.name); let size = null; try { if (e.isFile()) size = (await fs.stat(full)).size; } catch { } return { name: e.name, type: e.isDirectory() ? 'directory' : 'file', size }; }))); } catch (e) { return errorResult(e); } });
@@ -165,7 +220,9 @@ server.registerTool('write_file', { description: 'Create or overwrite a UTF-8 te
 
 server.registerTool('create_directory', { description: 'Create a directory inside approved user folders or C:\\Project.', inputSchema: z.object({ path: z.string() }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, false); await fs.mkdir(target, { recursive: true }); return textResult({ created: target }); } catch (e) { return errorResult(e); } });
 
-server.registerTool('run_powershell', { description: 'Run a PowerShell command as the signed-in Windows user (not elevated). This can change system state, install software, or delete data. Review the exact command before execution.', inputSchema: z.object({ command: z.string().min(1).max(12000), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ command, cwd = PROJECT, timeoutMs = 30000 }) => { try { return textResult(await runPowerShell(command, cwd, timeoutMs)); } catch (e) { return errorResult(e); } });
+server.registerTool('run_powershell', { description: 'Run one PowerShell command as the signed-in Windows user (not elevated). This can change system state, install software, or delete data. For multiple related commands, use run_powershell_batch to pay process startup cost once.', inputSchema: z.object({ command: z.string().min(1).max(12000), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ command, cwd = PROJECT, timeoutMs = 30000 }, _extra, onOutput) => { try { return textResult(await runPowerShell(command, cwd, timeoutMs, {}, onOutput)); } catch (e) { return errorResult(e); } });
+
+server.registerTool('run_powershell_batch', { description: 'Run up to 20 related PowerShell commands in one isolated PowerShell process. Commands share variables and working directory; this reduces repeated process startup overhead. Review every command because it can change system state.', inputSchema: z.object({ commands: z.array(z.string().min(1).max(12000)).min(1).max(20), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ commands, cwd = PROJECT, timeoutMs = 30000 }, _extra, onOutput) => { try { const result = await runPowerShell(commands.join(String.fromCharCode(10)), cwd, timeoutMs, {}, onOutput); return textResult({ commandCount: commands.length, ...result }); } catch (e) { return errorResult(e); } });
 
 server.registerTool('desktop_screenshot', { description: 'Capture the full Windows virtual desktop as a PNG image.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const file = path.join(os.tmpdir(), `remote-bridge-${process.pid}-${Date.now()}.png`); try { await desktopAction('Screenshot', { outputPath: file }); const data = await fs.readFile(file); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { await fs.rm(file, { force: true }).catch(() => { }); } });
 
@@ -177,17 +234,185 @@ server.registerTool('desktop_type_text', { description: 'Paste text into the cur
 
 server.registerTool('desktop_keypress', { description: 'Send a Windows SendKeys sequence to the focused application, e.g. {ENTER}, ^l, or %({TAB}).', inputSchema: z.object({ keys: z.string().min(1).max(100) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ keys }) => { try { return textResult(await desktopAction('KeyPress', { key: keys })); } catch (e) { return errorResult(e); } });
 
-server.registerTool('browser_status', { description: 'Check whether the existing Meta AI dedicated Chrome CDP profile is running. Does not launch Chrome or attach to another profile.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { try { const req = createRequire(path.join(META_ROOT, 'package.json')); const { findCdpEndpoint } = req(path.join(META_ROOT, 'scripts', 'find-cdp-endpoint.js')); const endpoint = await findCdpEndpoint(); return textResult({ connected: true, endpoint, profile: path.join(process.env.LOCALAPPDATA || '', 'MetaAI-CDP-Profile') }); } catch (e) { return textResult({ connected: false, reason: e.message }); } });
+server.registerTool('browser_status', { description: 'Check the existing dedicated Meta AI Edge CDP profile. Establishes or reuses the persistent Bridge CDP connection; after disconnect it reconnects through the dedicated endpoint finder and never launches or attaches to another profile.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const reusedConnection = Boolean(cdpBrowser?.isConnected() && cdpEndpoint); try { const browser = await getCdpBrowser(); if (!browser.isConnected() || !cdpEndpoint) throw new Error('CDP connection is not active.'); return textResult({ connected: true, endpoint: cdpEndpoint, profile: path.join(process.env.LOCALAPPDATA || '', 'MetaAI-CDP-Profile'), reusedConnection }); } catch (e) { clearCdpBrowser(); return textResult({ connected: false, reason: e.message }); } });
 
-server.registerTool('browser_tabs', { description: 'List tabs in the existing Meta AI dedicated Chrome CDP profile only.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { let browser; try { const req = createRequire(path.join(META_ROOT, 'package.json')); const { chromium } = req('playwright'); const { findCdpEndpoint } = req(path.join(META_ROOT, 'scripts', 'find-cdp-endpoint.js')); browser = await chromium.connectOverCDP(await findCdpEndpoint()); const tabs = browser.contexts().flatMap((c, ci) => c.pages().map((p, pi) => ({ context: ci, tab: pi, url: p.url(), title: '' }))); for (const item of tabs) { try { item.title = await browser.contexts()[item.context].pages()[item.tab].title(); } catch { } } return textResult(tabs); } catch (e) { return errorResult(e); } finally { if (browser) await browser.close().catch(() => { }); } });
+server.registerTool('browser_tabs', { description: 'List tabs in the existing dedicated Meta AI Edge CDP profile. Reuses the Bridge CDP connection and reads tab titles concurrently.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { try { const browser = await getCdpBrowser(); const tabs = await Promise.all(browser.contexts().flatMap((context, ci) => context.pages().map(async (page, pi) => { let title = ''; try { title = await page.title(); } catch { } return { context: ci, tab: pi, url: page.url(), title }; }))); return textResult(tabs); } catch (e) { return errorResult(e); } });
 
-server.registerTool('browser_click', { description: 'Click a CSS selector in the existing dedicated Meta AI Chrome profile.', inputSchema: z.object({ selector: z.string().min(1).max(1000), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ selector, tab }) => { let browser; try { const req = createRequire(path.join(META_ROOT, 'package.json')); const { chromium } = req('playwright'); const { findCdpEndpoint } = req(path.join(META_ROOT, 'scripts', 'find-cdp-endpoint.js')); browser = await chromium.connectOverCDP(await findCdpEndpoint()); const pages = browser.contexts().flatMap(c => c.pages()); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].locator(selector).click({ timeout: 10000 }); return textResult({ clicked: selector, url: pages[tab].url() }); } catch (e) { return errorResult(e); } finally { if (browser) await browser.close().catch(() => { }); } });
+server.registerTool('browser_click', { description: 'Click a CSS selector in the existing dedicated Meta AI Edge CDP profile.', inputSchema: z.object({ selector: z.string().min(1).max(1000), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ selector, tab }) => { try { const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].locator(selector).click({ timeout: 10000 }); return textResult({ clicked: selector, url: pages[tab].url() }); } catch (e) { return errorResult(e); } });
 
-server.registerTool('browser_fill', { description: 'Fill a CSS selector in the existing dedicated Meta AI Chrome profile.', inputSchema: z.object({ selector: z.string().min(1).max(1000), text: z.string().max(10000), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ selector, text, tab }) => { let browser; try { const req = createRequire(path.join(META_ROOT, 'package.json')); const { chromium } = req('playwright'); const { findCdpEndpoint } = req(path.join(META_ROOT, 'scripts', 'find-cdp-endpoint.js')); browser = await chromium.connectOverCDP(await findCdpEndpoint()); const pages = browser.contexts().flatMap(c => c.pages()); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].locator(selector).fill(text, { timeout: 10000 }); return textResult({ filled: selector, url: pages[tab].url() }); } catch (e) { return errorResult(e); } finally { if (browser) await browser.close().catch(() => { }); } });
+server.registerTool('browser_fill', { description: 'Fill a CSS selector in the existing dedicated Meta AI Edge CDP profile.', inputSchema: z.object({ selector: z.string().min(1).max(1000), text: z.string().max(10000), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ selector, text, tab }) => { try { const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].locator(selector).fill(text, { timeout: 10000 }); return textResult({ filled: selector, url: pages[tab].url() }); } catch (e) { return errorResult(e); } });
 
-server.registerTool('browser_screenshot', { description: 'Capture the current tab in the existing dedicated Meta AI Chrome profile.', inputSchema: z.object({ tab: z.number().int().min(0).default(0) }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ tab }) => { let browser; try { const req = createRequire(path.join(META_ROOT, 'package.json')); const { chromium } = req('playwright'); const { findCdpEndpoint } = req(path.join(META_ROOT, 'scripts', 'find-cdp-endpoint.js')); browser = await chromium.connectOverCDP(await findCdpEndpoint()); const pages = browser.contexts().flatMap(c => c.pages()); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); const image = await pages[tab].screenshot({ type: 'png' }); return { content: [{ type: 'image', data: image.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { if (browser) await browser.close().catch(() => { }); } });
+server.registerTool('browser_screenshot', { description: 'Capture the current tab in the existing dedicated Meta AI Edge CDP profile.', inputSchema: z.object({ tab: z.number().int().min(0).default(0) }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ tab }) => { try { const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); const image = await pages[tab].screenshot({ type: 'png' }); return { content: [{ type: 'image', data: image.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } });
 
-server.registerTool('browser_navigate', { description: 'Navigate a tab in the existing dedicated Meta AI Chrome profile to an HTTP or HTTPS URL.', inputSchema: z.object({ url: z.string().url(), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ url, tab }) => { let browser; try { if (!/^https?:/i.test(url)) throw new Error('Only http and https URLs are allowed.'); const req = createRequire(path.join(META_ROOT, 'package.json')); const { chromium } = req('playwright'); const { findCdpEndpoint } = req(path.join(META_ROOT, 'scripts', 'find-cdp-endpoint.js')); browser = await chromium.connectOverCDP(await findCdpEndpoint()); const pages = browser.contexts().flatMap(c => c.pages()); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); return textResult({ url: pages[tab].url(), title: await pages[tab].title() }); } catch (e) { return errorResult(e); } finally { if (browser) await browser.close().catch(() => { }); } });
+server.registerTool('browser_navigate', { description: 'Navigate a tab in the existing dedicated Meta AI Edge CDP profile to an HTTP or HTTPS URL.', inputSchema: z.object({ url: z.string().url(), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ url, tab }) => { try { if (!/^https?:/i.test(url)) throw new Error('Only http and https URLs are allowed.'); const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); return textResult({ url: pages[tab].url(), title: await pages[tab].title() }); } catch (e) { return errorResult(e); } });
+
+const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+let handoverServer = null;
+
+const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+let shutdownPromise = null;
+async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    draining = true;
+    const deadline = Date.now() + 30000;
+    while (activeToolCalls > 0 && Date.now() < deadline) await delay(50);
+    if (activeToolCalls > 0 && rejectIfBusy) {
+      draining = false;
+      shutdownPromise = null;
+      socket?.end(JSON.stringify({ status: 'busy', activeToolCalls }) + '\n');
+      return false;
+    }
+    process.stderr.write('[remote] Bridge shutdown: ' + reason + '; remaining tool calls=' + activeToolCalls + '\n');
+    try { if (cdpBrowser?.isConnected()) await cdpBrowser.close(); }
+    catch (error) { process.stderr.write('[remote] CDP disconnect warning: ' + error.message + '\n'); }
+    clearCdpBrowser();
+    try { await closeUpstreams(); }
+    catch (error) { process.stderr.write('[remote] Upstream shutdown warning: ' + error.message + '\n'); }
+    try { await server.close(); }
+    catch (error) { process.stderr.write('[remote] MCP shutdown warning: ' + error.message + '\n'); }
+    socket?.end(JSON.stringify({ status: 'released', pid: process.pid }) + '\n');
+    handoverServer?.close();
+    process.stdin.destroy();
+    setTimeout(() => process.exit(0), 100).unref();
+    return true;
+  })();
+  return shutdownPromise;
+}
+
+async function drainForHandover(socket) {
+  if (draining) {
+    socket.end(JSON.stringify({ status: 'already-draining' }) + '\n');
+    return;
+  }
+  await shutdownBridge('CDP handover request', socket, true);
+}
+
+async function requestPreviousBridgeHandover() {
+  return await new Promise(resolve => {
+    const socket = net.createConnection(HANDOVER_PIPE);
+    let buffer = '';
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ status: 'timeout' }), 32000);
+    socket.once('connect', () => socket.write(JSON.stringify({ command: 'drain', requesterPid: process.pid }) + '\n'));
+    socket.on('data', chunk => {
+      buffer += chunk.toString('utf8');
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let message;
+        try { message = JSON.parse(line); } catch { continue; }
+        if (message.status === 'released' || message.status === 'busy' || message.status === 'timeout' || message.status === 'already-draining') finish(message);
+      }
+    });
+    socket.once('error', error => finish({ status: ['ENOENT', 'ECONNREFUSED', 'EPIPE'].includes(error.code) ? 'not-running' : 'error', error: error.message }));
+    socket.once('end', () => finish({ status: 'ended-before-release' }));
+  });
+}
+
+async function startHandoverServer() {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const started = await new Promise(resolve => {
+      const candidate = net.createServer(socket => {
+        let buffer = '';
+        socket.on('data', chunk => {
+          buffer += chunk.toString('utf8');
+          if (!buffer.includes('\n')) return;
+          const line = buffer.slice(0, buffer.indexOf('\n')).trim();
+          let message;
+          try { message = JSON.parse(line); } catch {
+            socket.end(JSON.stringify({ status: 'invalid-request' }) + '\n');
+            return;
+          }
+          if (message.command === 'drain') void drainForHandover(socket);
+          else socket.end(JSON.stringify({ status: 'unsupported-command' }) + '\n');
+        });
+      });
+      handoverServer = candidate;
+      candidate.once('listening', () => resolve(true));
+      candidate.once('error', error => {
+        if (handoverServer === candidate) handoverServer = null;
+        if (error.code !== 'EADDRINUSE') process.stderr.write('[remote] Handover listener unavailable: ' + error.message + '\n');
+        resolve(false);
+      });
+      candidate.listen(HANDOVER_PIPE);
+    });
+    if (started) return true;
+    await delay(100);
+  }
+  process.stderr.write('[remote] Handover listener could not claim the pipe after 4 seconds.\n');
+  return false;
+}
 
 await registerUpstreamTools(server);
-serveStdio(() => server);
+server.registerTool('work_trace', {
+  description: 'Record an explicit, user-safe task trace. Start one task, update its concise progress summary, and end it. Records stated goals and summaries, never hidden model reasoning.',
+  inputSchema: z.object({ action: z.enum(['start', 'update', 'end']), goal: z.string().max(1000).optional(), summary: z.string().max(2000).optional(), rationale: z.string().max(1500).optional() })
+}, async ({ action, goal, summary, rationale }) => {
+  if (action === 'start') {
+    if (!activeTrace?.pendingStart) return errorResult(new Error(activeTrace ? 'A task trace is already active. End it before starting another.' : 'A non-empty task goal is required.'));
+    activeTrace.pendingStart = false;
+    activeTrace.summary = String(summary || '').trim().slice(0, 2000);
+    activeTrace.rationale = String(rationale || '').trim().slice(0, 1500);
+    return textResult({ action, traceId: activeTrace.traceId, goal: activeTrace.goal, recorded: true });
+  }
+  if (!activeTrace) return errorResult(new Error('No active task trace. Start a trace first.'));
+  if (action === 'update') {
+    activeTrace.summary = String(summary || '').trim().slice(0, 2000);
+    activeTrace.rationale = String(rationale || '').trim().slice(0, 1500);
+    return textResult({ action, traceId: activeTrace.traceId, summary: activeTrace.summary, recorded: true });
+  }
+  const ended = { action, traceId: activeTrace.traceId, goal: activeTrace.goal, summary: String(summary || activeTrace.summary || '').trim().slice(0, 2000), rationale: String(rationale || activeTrace.rationale || '').trim().slice(0, 1500), endedAt: new Date().toISOString(), recorded: true };
+  return textResult(ended);
+});
+let previousBridge = { status: 'not-checked' };
+try {
+  await getCdpBrowser();
+  previousBridge = await requestPreviousBridgeHandover();
+} catch (error) {
+  previousBridge = { status: 'skipped', error: error.message };
+}
+if (previousBridge.status === 'released') {
+  process.stderr.write('[remote] Previous Bridge ' + previousBridge.pid + ' drained and released CDP.\n');
+} else if (previousBridge.status !== 'not-running') {
+  process.stderr.write('[remote] Previous Bridge handover: ' + JSON.stringify(previousBridge) + '\n');
+}
+if (previousBridge.status !== 'busy' && previousBridge.status !== 'timeout' && previousBridge.status !== 'ended-before-release') {
+  await startHandoverServer();
+}
+const onMcpInputClosed = () => { void shutdownBridge('MCP stdin closed'); };
+if (process.stdin.readableEnded || process.stdin.destroyed) setImmediate(onMcpInputClosed);
+else {
+  process.stdin.once('end', onMcpInputClosed);
+  process.stdin.once('close', onMcpInputClosed);
+}
+process.once('SIGINT', () => { void shutdownBridge('SIGINT'); });
+process.once('SIGTERM', () => { void shutdownBridge('SIGTERM'); });
+const transport = new StdioServerTransport();
+await server.connect(transport);
+const startupStatusFile = process.env.TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE;
+const startupId = process.env.TUNNEL_DASHBOARD_STARTUP_ID;
+if (startupStatusFile && startupId) {
+  const upstreams = getUpstreamStatuses();
+  const toolsCount = upstreams.reduce((sum, item) => sum + (Number(item.tools) || 0), 0);
+  const serena = upstreams.find(item => item.name === 'Serena');
+  const ready = Boolean(serena?.connected && Number(serena.tools) > 0 && toolsCount > 0);
+  const status = { startupId, bridgePid: process.pid, ready, toolsCount, upstreams, readyAt: new Date().toISOString(), ...(ready ? {} : { error: serena?.error || 'Serena returned no MCP tools.' }) };
+  const temporary = startupStatusFile + '.tmp-' + process.pid;
+  await fs.writeFile(temporary, JSON.stringify(status), 'utf8');
+  await fs.rename(temporary, startupStatusFile);
+  process.stderr.write('[remote] Dashboard readiness marker written: ' + (ready ? toolsCount + ' tools ready' : 'Serena not ready') + '.\\n');
+}
+
+
+
+

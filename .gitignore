@@ -1,4 +1,4 @@
-﻿# Local secrets and machine-specific files
+# Local secrets and machine-specific files
 API_KEY.txt
 .env
 .env.*
@@ -31,3 +31,14 @@ Thumbs.db
 
 # Redundant vendor archive (executables are included)
 remote-mcp-bridge/vendor/tunnel-client/*.zip
+
+# Tauri / Rust build output
+**/src-tauri/target/
+**/src-tauri/gen/schemas/
+
+# Desktop frontend build output
+apps/desktop/dist/
+apps/desktop/node_modules/
+
+# Runtime event and usage logs
+*.jsonl

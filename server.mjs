@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawn,execFileSync} from 'node:child_process';
+import {createTunnelManager} from './multi-tunnel.mjs';
 
 const ROOT=path.dirname(fileURLToPath(import.meta.url));
 const HOST='127.0.0.1',PORT=3211,TUNNEL_PORT=25836;
@@ -33,6 +34,7 @@ const BRIDGE_COMMAND='"'+process.execPath.replace(/\\/g,'/')+'" "'+BRIDGE_ENTRY.
 const SERENA_EXE=path.join(os.homedir(),'.local','bin','serena.exe');
 const UV_EXE=path.join(os.homedir(),'.local','bin','uv.exe');
 const SERENA_CONFIG=path.join(STORE,'serena-project.json');
+const multiTunnel=createTunnelManager({store:STORE,localStore:LOCAL_STORE,legacyProfile:PROFILE,legacyCredential:CREDENTIAL,tunnelExe:EXE,bridgeCommand:BRIDGE_COMMAND,project:getSerenaProject,serenaExe:SERENA_EXE,legacyStartupId:()=>startupId});
 let serenaInstallState='idle',serenaInstallStage='idle',serenaInstallMessage='',serenaInstallPromise=null;
 let uvInstallState='idle',uvInstallMessage='',uvInstallPromise=null;
 
@@ -668,6 +670,12 @@ const app=http.createServer(async(req,res)=>{
   if(req.method==='GET'&&['/','/ui','/ui/'].includes(req.url))return send(res,200,await fs.readFile(path.join(ROOT,'index.html'),'utf8'),'text/html; charset=utf-8');
   try{
     if(req.method==='GET'&&req.url==='/api/status')return send(res,200,await status());
+    if(req.method==='GET'&&req.url==='/api/tunnels')return send(res,200,{items:await multiTunnel.list()});
+    if(req.method==='POST'&&req.url==='/api/tunnels'){const b=await readBody(req);return send(res,201,{ok:true,item:await multiTunnel.create(b)});}
+    const multiAction=req.url.match(/^\/api\/tunnels\/([0-9a-f-]{36})\/(start|stop)$/i);
+    if(req.method==='POST'&&multiAction){const [,id,action]=multiAction;if(action==='start'){await ensureSerenaInstalled();await ensureTunnelClientInstalled();return send(res,200,await multiTunnel.start(id));}return send(res,200,await multiTunnel.stop(id));}
+    const multiUpdate=req.url.match(/^\/api\/tunnels\/([0-9a-f-]{36})$/i);
+    if(req.method==='PATCH'&&multiUpdate){const b=await readBody(req);return send(res,200,{ok:true,item:await multiTunnel.update(multiUpdate[1],b)});}
     if(req.method==='POST'&&req.url==='/api/uv/install'){if(serenaInstallPromise)throw Error('Serena installation is already running');const result=await installUv();return send(res,200,{ok:true,uv:result});}
     if(req.method==='POST'&&req.url==='/api/serena/install'){if(serenaInstallPromise)throw Error('Serena installation is already running');const result=await installSerena({upgrade:true});return send(res,200,{ok:true,serena:result});}
     if(req.method==='POST'&&req.url==='/api/serena/project'){const b=await readBody(req);const project=await saveSerenaProject(b.project);await logEvent('success','Serena workspace set to '+project);return send(res,200,{ok:true,serena:await serenaStatus()});}
@@ -716,7 +724,7 @@ const app=http.createServer(async(req,res)=>{
     return send(res,500,{error:safe});
   }
 });
-app.listen(PORT,HOST,async()=>{await fs.mkdir(STORE,{recursive:true}).catch(()=>{});watchLiveLogFiles();try{const saved=JSON.parse(await fs.readFile(STARTUP_STATE_FILE,'utf8'));startupId=String(saved.startupId||'');startupStage=String(saved.stage||'idle');startupDetail=String(saved.detail||'');}catch{}await loadReconnectPreference();try{watch(STORE,(_event,file)=>{const name=String(file||'');if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage')})}catch{}if(autoReconnectEnabled&&!await isTunnelFullyReady())scheduleReconnect('Dashboard startup detected Tunnel or MCP Bridge/Serena not ready');void logEvent('info','Dashboard process started',{pid:process.pid,parentPid:process.ppid,executable:process.execPath,args:process.argv.slice(1),cwd:process.cwd(),autoReconnectEnabled});console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT)});
+app.listen(PORT,HOST,async()=>{await fs.mkdir(STORE,{recursive:true}).catch(()=>{});watchLiveLogFiles();const multiTunnelMonitor=setInterval(()=>{void multiTunnel.monitor().catch(error=>logEvent('warning','Multi-Tunnel monitor skipped: '+String(error?.message||error).slice(0,160)));},10000);multiTunnelMonitor.unref?.();try{const saved=JSON.parse(await fs.readFile(STARTUP_STATE_FILE,'utf8'));startupId=String(saved.startupId||'');startupStage=String(saved.stage||'idle');startupDetail=String(saved.detail||'');}catch{}await loadReconnectPreference();try{watch(STORE,(_event,file)=>{const name=String(file||'');if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage')})}catch{}if(autoReconnectEnabled&&!await isTunnelFullyReady())scheduleReconnect('Dashboard startup detected Tunnel or MCP Bridge/Serena not ready');void logEvent('info','Dashboard process started',{pid:process.pid,parentPid:process.ppid,executable:process.execPath,args:process.argv.slice(1),cwd:process.cwd(),autoReconnectEnabled});console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT)});
 
 
 

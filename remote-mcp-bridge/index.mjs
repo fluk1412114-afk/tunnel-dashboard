@@ -24,9 +24,11 @@ const ALLOWED_ROOTS = [
   path.join(PROFILE, 'Claude')
 ].map(p => path.resolve(p));
 const server = new McpServer({ name: 'remote', version: '1.0.0' });
-const USAGE_FILE = path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard', 'usage.jsonl');
-const ACTIVITY_FILE = path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard', 'activity.jsonl');
-const SESSION_USAGE_FILE = path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard', 'session-usage.json');
+const DATA_ROOT = path.resolve(process.env.TUNNEL_DASHBOARD_DATA_DIR || path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard'));
+const INSTANCE_ID = String(process.env.TUNNEL_DASHBOARD_INSTANCE_ID || 'legacy').replace(/[^a-zA-Z0-9_-]/g, '_');
+const USAGE_FILE = path.join(DATA_ROOT, 'usage.jsonl');
+const ACTIVITY_FILE = path.join(DATA_ROOT, 'activity.jsonl');
+const SESSION_USAGE_FILE = path.join(DATA_ROOT, 'session-usage.json');
 const SESSION_STARTED_AT = new Date().toISOString();
 await fs.mkdir(path.dirname(SESSION_USAGE_FILE), { recursive: true });
 try {
@@ -246,7 +248,7 @@ server.registerTool('browser_screenshot', { description: 'Capture the current ta
 
 server.registerTool('browser_navigate', { description: 'Navigate a tab in the existing dedicated Meta AI Edge CDP profile to an HTTP or HTTPS URL.', inputSchema: z.object({ url: z.string().url(), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ url, tab }) => { try { if (!/^https?:/i.test(url)) throw new Error('Only http and https URLs are allowed.'); const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); return textResult({ url: pages[tab].url(), title: await pages[tab].title() }); } catch (e) { return errorResult(e); } });
 
-const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}${INSTANCE_ID === 'legacy' ? '' : '-'+INSTANCE_ID}`;
 let handoverServer = null;
 
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));

@@ -1,6 +1,6 @@
 ﻿# คู่มือผู้ใช้ Tunnel Dashboard (TD)
 
-> เอกสารฉบับนี้อธิบายการติดตั้งและใช้งานระบบปัจจุบันแบบ Single Tunnel พร้อมแนวทางสำหรับ Multi-Tunnel ที่วางแผนไว้ ฟีเจอร์ Multi-Tunnel ยังไม่เปิดใช้งานในรุ่นปัจจุบัน
+> เอกสารฉบับนี้ครอบคลุมการใช้งาน Legacy Default และ Multi-Tunnel รุ่นเริ่มต้น โดยแต่ละ Tunnel ใหม่มี Profile, Port, Process, API Key และ Bridge data แยกจากกัน
 
 ## 1. สิ่งที่ต้องเตรียม
 
@@ -76,6 +76,24 @@
 
 อย่าลบ Log หรือไฟล์ Backup เพื่อแก้ปัญหาโดยไม่ตรวจสอบก่อน เพราะอาจทำให้การวิเคราะห์สาเหตุย้อนหลังทำได้ยาก
 
-## 7. หมายเหตุ Multi-Tunnel
+## 7. ใช้งาน Multi-Tunnel
 
-รุ่นปัจจุบันจัดการ Tunnel ได้ครั้งละหนึ่งชุด การกรอก Tunnel ID ใหม่เป็นการเปลี่ยนค่าของชุดเดิม ไม่ได้เพิ่ม Tunnel ที่ทำงานพร้อมกัน การใช้งานหลาย Tunnel ต้องรอรุ่นที่มีการแยก Config, Port, Process, Bridge state, Credential reference และ Log ต่อ Tunnel โดยเฉพาะ
+1. เปิด **Overview + Settings** แล้วเลื่อนมาที่ส่วน **Multi-Tunnel**
+2. กรอกชื่อที่จำง่าย, Tunnel ID และ API Key ของ Tunnel ชุดใหม่ แล้วกด **เพิ่ม Tunnel**
+3. Dashboard จะสร้าง Profile และ Credential ที่เข้ารหัสแยกกัน พร้อมเลือก Health Port ว่างให้อัตโนมัติในช่วง `25837–25936`
+4. กด **เริ่ม Tunnel** บนการ์ดของรายการนั้น แล้วรอจนสถานะแสดง `Ready`
+5. กด **หยุด Tunnel** บนการ์ดเดียวกันเพื่อหยุดเฉพาะ Instance นั้น ส่วน Tunnel อื่นจะไม่ถูกสั่งหยุด
+6. Legacy Default จะแสดงเป็นรายการแรก และยังใช้ปุ่ม Start / Restart / Stop เดิมด้านบนได้ตามปกติ
+
+หลังเริ่มสำเร็จ ระบบเปิด Auto Reconnect แยกต่อ Instance โดยตรวจ Health 3 ครั้งก่อนเริ่มกู้คืนและใช้ Backoff สูงสุด 12 ครั้ง หากพบการปฏิเสธสิทธิ์หรือ Rate Limit ระบบจะหยุดการลองซ้ำอัตโนมัติ
+
+**ข้อควรทราบ:** การเพิ่ม Tunnel ไม่ได้เริ่มการเชื่อมต่อให้อัตโนมัติ ต้องกดเริ่มที่การ์ดของ Tunnel นั้นเอง การหยุดหรือเริ่มใหม่ต้องทำจากการ์ดให้ตรงกับ Tunnel ที่ต้องการ ส่วนการลบ Instance ยังไม่เปิดให้ทำจาก UI เพื่อป้องกันการลบ Log และ Credential โดยไม่ตั้งใจ
+
+## 8. ตำแหน่งข้อมูล Multi-Tunnel
+
+- Registry และข้อมูลของแต่ละ Instance: `%APPDATA%\\TunnelDashboard\\multi-tunnel\\` และ `%APPDATA%\\TunnelDashboard\\tunnels\\<instance-id>\\`
+- Credential ที่เข้ารหัสแยกต่อ Instance: `%LOCALAPPDATA%\\TunnelDashboard\\tunnels\\<instance-id>\\credential.dpapi`
+- Profile, PID, Tunnel log, Bridge status, Activity, Usage และ Session counter อยู่ในโฟลเดอร์ของ Instance นั้น
+- Legacy Default ยังคงใช้ตำแหน่งเดิมตามหัวข้อ 6
+
+ห้ามคัดลอก Credential หรือ Profile ที่ตั้งค่าแล้วไปยังเครื่องอื่น เพราะ DPAPI ผูกกับ Windows เครื่องนี้

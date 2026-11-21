@@ -5,7 +5,7 @@ A local-only Windows control center for OpenAI Tunnel, Remote MCP Bridge, and Se
 ## Guides
 
 - [คู่มือติดตั้งและใช้งานภาษาไทย](docs/MULTI-TUNNEL-USER-GUIDE.md)
-- [Multi-Tunnel architecture and delivery plan](docs/MULTI-TUNNEL-ARCHITECTURE.md) — design document; Multi-Tunnel is not implemented yet.
+- [Multi-Tunnel architecture and delivery plan](docs/MULTI-TUNNEL-ARCHITECTURE.md) — implementation status, isolation rules, and remaining verification.
 
 ## First-time setup on another Windows PC
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-**Design only — Multi-Tunnel is not implemented yet.** The current runtime is Single Tunnel. Do not add a second Tunnel ID to the existing profile expecting parallel connections; saving the ID replaces the active profile value.
+**Implementation in progress — Multi-Tunnel core and initial UI are implemented.** The Legacy Default remains on its original profile and port `25836`. Additional instances use independent profiles, ports, PID/log/status files, DPAPI credentials, Bridge data directories, and Bridge handover identities. The UI currently supports add/list/start/stop; live two-Tunnel concurrency still requires verification with a second real Tunnel ID and API Key.
 
 ## Verified current constraints
 
@@ -12,7 +12,7 @@
 - `startTunnel`, `stopTunnel`, `status`, Auto Reconnect and watchdog logic are global single-instance operations.
 - The Bridge command is launched by Tunnel Client as an MCP stdio child process. Bridge activity, usage, session context and readiness files currently use shared paths.
 - The API Key is currently stored as one machine-protected credential, not selected per Tunnel.
-- The UI exposes one Tunnel ID field and one set of Start/Stop/Restart controls.
+- The Legacy Default still exposes the original Tunnel ID and Start/Stop/Restart controls for backward compatibility. A Multi-Tunnel panel adds named instances and per-instance Start/Stop controls.
 
 ## Target design
 
@@ -61,28 +61,29 @@ Suggested port allocation: reserve `25836` for the existing legacy instance, the
 
 ## Delivery phases
 
-### Phase 1 — Multi-Tunnel Core
+### Phase 1 — Multi-Tunnel Core (implemented; live concurrency pending)
 
-- Introduce an instance registry and safe migration that imports the existing profile as the legacy default without changing its Tunnel ID, credentials, ports or running PID.
-- Refactor process lifecycle, readiness, reconnect, logging and credential lookup to accept an instance ID.
-- Namespace Bridge status/activity/usage/context paths per instance.
-- Add assert-based tests for ID validation, path isolation, port collision, legacy migration, PID ownership and independent failure handling.
-- Do not auto-start additional instances during migration.
+- Added `multi-tunnel.mjs` with a registry that imports the existing profile as `Legacy Default` without changing the profile, credential, port, PID, or running process.
+- Added instance creation with validated names/IDs, unique port allocation (`25837–25936`) checked against both registry and actual listeners, per-instance profile/PID/log/status paths, and DPAPI LocalMachine credentials.
+- Added per-instance process ownership checks before stop, readiness checks, operation locks, and Auto Reconnect after three failed health checks with bounded backoff (up to 12 attempts). Authentication/rate-limit responses pause reconnect.
+- Namespaced Bridge activity/usage/session files and Windows named-pipe handover identity using the instance ID.
+- Preserved the existing single-instance API routes as the Legacy Default controls.
+- Added assert-based tests for input validation and port allocation. Process/PID isolation and live concurrent Tunnel behavior still need an end-to-end test.
+- Registry migration does not start additional instances.
 
-### Phase 2 — Multi-Tunnel UI
+### Phase 2 — Multi-Tunnel UI (initial slice implemented)
 
-- Add/list/select/rename/update/delete instance actions.
-- Show each instance's Tunnel, Bridge, Serena and reconnect state.
-- Provide per-instance Start/Stop/Restart and log filtering.
-- Require confirmation for deleting an instance; refuse deletion while running.
-- Keep the existing dashboard layout and legacy instance visible as the first/default card.
+- Added a Multi-Tunnel panel to add a named Tunnel, list each instance and show its independent port/PID/readiness, and start/stop non-legacy instances.
+- Kept the Legacy Default visible as the first/default card and retained its existing controls.
+- Rename and configuration editing are available through the local API but not yet exposed as UI controls. Delete is intentionally omitted so logs, backups, and credentials cannot be removed accidentally.
+- Per-instance log viewing/filtering and richer Serena status are follow-up work.
 
-### Phase 3 — User Documentation
+### Phase 3 — User Documentation (initial guide updated)
 
-- Publish Thai installation guide and user manual.
-- Explain prerequisites and the exact install order for Portable and Source builds.
-- Add per-Tunnel setup, credential handling, lifecycle, troubleshooting and safe removal steps.
-- Include screenshots only after the UI is implemented and verified; do not use mock screenshots as proof of shipped functionality.
+- Updated the Thai user guide with Multi-Tunnel creation, per-instance start/stop, Auto Reconnect, port range, and storage locations.
+- Kept the existing Portable and Source installation instructions.
+- Safe removal instructions remain deferred because the UI intentionally has no delete action.
+- Screenshots remain deferred until the user explicitly requests UI inspection.
 
 ## Acceptance criteria
 

@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {allocateTunnelPort,createTunnelManager,validTunnelId,validTunnelName} from './multi-tunnel.mjs';
+
+test('validates Tunnel IDs at the API boundary',()=>{
+  assert.equal(validTunnelId('tunnel_12345678'),true);
+  assert.equal(validTunnelId('tunnel_bad/id'),false);
+  assert.equal(validTunnelId(''),false);
+});
+
+test('validates display names without allowing path characters',()=>{
+  assert.equal(validTunnelName('Production 01'),true);
+  assert.equal(validTunnelName('ระบบหลัก'),true);
+  assert.equal(validTunnelName('../secrets'),false);
+  assert.equal(validTunnelName('bad\\\\path'),false);
+  assert.equal(validTunnelName(''),false);
+  assert.equal(validTunnelName('x'.repeat(49)),false);
+});
+
+test('allocates the first unused and available health port',async()=>{
+  const selected=await allocateTunnelPort(new Set([25837,25838]),async port=>port===25839);
+  assert.equal(selected,25839);
+});
+
+test('fails safely when the configured health port range is exhausted',async()=>{
+  await assert.rejects(()=>allocateTunnelPort(new Set(),async()=>false),/No free Tunnel health port/);
+});
+
+test('creates an isolated profile and DPAPI credential without storing the key in metadata',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'td-multi-create-'));
+  try{
+    const profile=path.join(root,'remote-mcp.yaml'),store=path.join(root,'store'),local=path.join(root,'local');
+    const manager=createTunnelManager({store,localStore:local,legacyProfile:profile,legacyCredential:path.join(root,'legacy.dpapi'),tunnelExe:path.join(root,'tunnel-client.exe'),bridgeCommand:'node bridge',project:root,serenaExe:path.join(root,'serena.exe'),probePort:async()=>false});
+    const secret='test-api-key-not-real-123456789';
+    const item=await manager.create({name:'Second Tunnel',tunnelId:'tunnel_abcdefgh',apiKey:secret});
+    const profileText=await fs.readFile(item.profileFile,'utf8');
+    const credential=await fs.readFile(path.join(local,'tunnels',item.id,'credential.dpapi'),'utf8');
+    const registry=await fs.readFile(path.join(store,'multi-tunnel','registry.json'),'utf8');
+    assert.equal(item.port>=25837&&item.port<=25936,true);
+    assert.equal(profileText.includes('127.0.0.1:'+item.port),true);
+    assert.equal(profileText.includes(secret),false);
+    assert.equal(registry.includes(secret),false);
+    assert.match(credential,/^TDAPI2:/);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+});
+
+test('imports the existing profile as Legacy Default without rewriting it',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'td-multi-tunnel-'));
+  try{
+    const profile=path.join(root,'remote-mcp.yaml');
+    const original=['config_version: 1','control_plane:','  tunnel_id: "tunnel_12345678"','  api_key: "env:CONTROL_PLANE_API_KEY"','health:','  listen_addr: "127.0.0.1:25836"',''].join(String.fromCharCode(10));
+    await fs.writeFile(profile,original,'utf8');
+    const manager=createTunnelManager({store:path.join(root,'store'),localStore:path.join(root,'local'),legacyProfile:profile,legacyCredential:path.join(root,'legacy.dpapi'),tunnelExe:path.join(root,'tunnel-client.exe'),bridgeCommand:'node bridge',project:root,serenaExe:path.join(root,'serena.exe'),probePort:async()=>false});
+    const [legacy]=await manager.list();
+    assert.equal(legacy.id,'legacy');
+    assert.equal(legacy.legacy,true);
+    assert.equal(legacy.tunnelId,'tunnel_12345678');
+    assert.equal(legacy.port,25836);
+    assert.equal(await fs.readFile(profile,'utf8'),original);
+    const registry=JSON.parse(await fs.readFile(path.join(root,'store','multi-tunnel','registry.json'),'utf8'));
+    assert.equal(registry.instances.length,1);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+});

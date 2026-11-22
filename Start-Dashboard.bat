@@ -23,21 +23,26 @@ if not exist "%NPM_CMD%" (
   for /f "delims=" %%N in ('where.exe npm.cmd 2^>nul') do if not defined NPM_CMD set "NPM_CMD=%%N"
 )
 
-if not exist "remote-mcp-bridge\node_modules\@modelcontextprotocol\client\package.json" (
-  if not exist "%NPM_CMD%" (
-    echo npm is missing. Use the complete portable release ZIP.
-    pause
-    exit /b 1
-  )
-  echo Installing Remote MCP Bridge dependencies for this computer...
+if not exist "%NPM_CMD%" (
+  echo npm is missing. Use the complete portable release ZIP or install Node.js 22 LTS.
+  pause
+  exit /b 1
+)
+
+rem Validate the complete direct dependency tree, not just one package marker file.
+call "%NPM_CMD%" ls --prefix "%~dp0remote-mcp-bridge" --depth=0 >nul 2>&1
+if errorlevel 1 (
+  echo Remote MCP Bridge dependencies are missing or incomplete. Repairing with npm ci...
   call "%NPM_CMD%" ci --prefix "%~dp0remote-mcp-bridge" --no-audit --no-fund
   if errorlevel 1 (
-    echo Dependency installation failed. Check your internet connection and try again.
+    echo Dependency repair failed. Check the network and package-lock.json, then try again.
     pause
     exit /b 1
   )
 )
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Start-Dashboard.ps1"
+set "START_ARGS="
+if /I "%~1"=="/restart" set "START_ARGS=-Restart"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\Start-Dashboard.ps1" %START_ARGS%
 if errorlevel 1 pause
 exit /b

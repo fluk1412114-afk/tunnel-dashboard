@@ -1,0 +1,104 @@
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$DesktopRoot = Join-Path $ProjectRoot 'apps/desktop'
+$TauriRoot = Join-Path $DesktopRoot 'src-tauri'
+$ResourceRoot = Join-Path $TauriRoot 'resources'
+$BackendResource = Join-Path $ResourceRoot 'backend'
+$Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$BuildPortable = Join-Path $PSScriptRoot 'Build-Portable.ps1'
+$npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+
+if (-not (Get-Command cargo.exe -ErrorAction SilentlyContinue) -or -not (Get-Command rustc.exe -ErrorAction SilentlyContinue)) {
+    throw 'Rust toolchain is required. Install Rust with rustup, then reopen PowerShell.'
+}
+
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$vsInstall = if (Test-Path $vswhere) {
+    & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+} else { $null }
+$windowsSdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Include'
+if (-not $vsInstall -or -not (Test-Path $windowsSdk)) {
+    throw 'Visual Studio Build Tools with the MSVC C++ workload and Windows 10/11 SDK are required.'
+}
+
+$rootVersion = (Get-Content (Join-Path $ProjectRoot 'package.json') -Raw | ConvertFrom-Json).version
+$desktopVersion = (Get-Content (Join-Path $DesktopRoot 'package.json') -Raw | ConvertFrom-Json).version
+$tauriVersion = (Get-Content (Join-Path $TauriRoot 'tauri.conf.json') -Raw | ConvertFrom-Json).version
+$cargoText = Get-Content (Join-Path $TauriRoot 'Cargo.toml') -Raw
+$cargoMatch = [regex]::Match($cargoText, '(?m)^version\s*=\s*"([^"]+)"')
+$versions = @($rootVersion,$desktopVersion,$tauriVersion,$cargoMatch.Groups[1].Value) | Select-Object -Unique
+if (-not $cargoMatch.Success -or $versions.Count -ne 1) {
+    throw 'Version mismatch: root package.json, Desktop package.json, tauri.conf.json, and Cargo.toml must use the same version.'
+}
+
+Write-Host 'Building and validating the portable backend package...'
+$portableOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BuildPortable 2>&1
+$portableExit = $LASTEXITCODE
+$portableOutput | ForEach-Object { Write-Host $_ }
+if ($portableExit -ne 0) { throw "Portable backend build failed with exit code $portableExit." }
+
+$stagingLine = $portableOutput | ForEach-Object { [string]$_ } | Where-Object { $_ -like 'PORTABLE_STAGING=*' } | Select-Object -Last 1
+if (-not $stagingLine) { throw 'Build-Portable.ps1 did not report its staging directory.' }
+$portableStage = $stagingLine.Substring('PORTABLE_STAGING='.Length)
+foreach ($required in @(
+    'runtime/node.exe',
+    'server.mjs',
+    'package.json',
+    'multi-tunnel.mjs',
+    'remote-mcp-bridge/index.mjs',
+    'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json'
+)) {
+    if (-not (Test-Path (Join-Path $portableStage $required))) {
+        throw "Portable backend staging directory is missing: $required"
+    }
+}
+
+New-Item -ItemType Directory -Force -Path $ResourceRoot | Out-Null
+$tempResource = Join-Path $ResourceRoot "backend-stage-$Stamp"
+New-Item -ItemType Directory -Force -Path $tempResource | Out-Null
+Copy-Item -LiteralPath (Join-Path $portableStage 'server.mjs') -Destination $tempResource
+Copy-Item -LiteralPath (Join-Path $portableStage 'package.json') -Destination $tempResource
+Copy-Item -LiteralPath (Join-Path $portableStage 'multi-tunnel.mjs') -Destination $tempResource
+$runtimeResource = Join-Path $tempResource 'runtime'
+$bridgeResource = Join-Path $tempResource 'remote-mcp-bridge'
+New-Item -ItemType Directory -Force -Path $runtimeResource,$bridgeResource | Out-Null
+Copy-Item -Path (Join-Path $portableStage 'runtime/*') -Destination $runtimeResource -Recurse -Force
+Get-ChildItem -LiteralPath (Join-Path $portableStage 'remote-mcp-bridge') -Force |
+    Where-Object { $_.Name -notin @('_maintenance','workspace') } |
+    ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $bridgeResource -Recurse -Force }
+
+$backup = $null
+if (Test-Path $BackendResource) {
+    $backup = Join-Path $ResourceRoot "backend-backup-$Stamp"
+    Move-Item -LiteralPath $BackendResource -Destination $backup
+    Write-Host "Previous desktop backend resources preserved at $backup"
+}
+try {
+    Move-Item -LiteralPath $tempResource -Destination $BackendResource
+} catch {
+    if ($backup -and (Test-Path $backup) -and -not (Test-Path $BackendResource)) {
+        Move-Item -LiteralPath $backup -Destination $BackendResource
+    }
+    throw
+}
+
+Write-Host 'Installing locked Desktop frontend dependencies...'
+Push-Location $DesktopRoot
+try {
+    & $npm ci --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw "Desktop npm ci failed with exit code $LASTEXITCODE." }
+    & $npm run tauri -- icon td-icon.svg --output src-tauri/icons
+    if ($LASTEXITCODE -ne 0) { throw "Desktop icon generation failed with exit code $LASTEXITCODE." }
+    & $npm run build
+    if ($LASTEXITCODE -ne 0) { throw "Desktop frontend build failed with exit code $LASTEXITCODE." }
+    & $npm run tauri -- build
+    if ($LASTEXITCODE -ne 0) { throw "Tauri installer build failed with exit code $LASTEXITCODE." }
+} finally {
+    Pop-Location
+}
+
+Write-Host ''
+Write-Host 'DESKTOP_BUILD_SUCCESS'
+Write-Host "INSTALLERS=$TauriRoot/target/release/bundle"

@@ -29,9 +29,9 @@ Start-Process -FilePath $Node -ArgumentList ('"' + $Server + '"') -WorkingDirect
 $ready = $false
 for ($i=0; $i -lt 60; $i++) {
     try {
-        $status = Invoke-RestMethod -Uri "$Base/api/status" -TimeoutSec 2
+        $health = Invoke-RestMethod -Uri "$Base/healthz" -TimeoutSec 2
         $ui = Invoke-WebRequest -Uri "$Base/ui" -TimeoutSec 2 -UseBasicParsing
-        if ($status -and $ui.StatusCode -eq 200 -and $ui.Content -match '<html') { $ready=$true; break }
+        if ($health.ok -eq $true -and $health.service -eq 'tunnel-dashboard' -and $ui.StatusCode -eq 200 -and $ui.Content -match '<html') { $ready=$true; break }
     } catch {}
     Start-Sleep -Milliseconds 500
 }

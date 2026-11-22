@@ -54,10 +54,34 @@ try {
 
     New-Item -ItemType Directory -Force -Path $PackageDir | Out-Null
     Write-Host 'Copying application files (excluding local secrets and build folders)...'
-    $exclude = @('.git','.serena','.portable-build','dist','node_modules','API_KEY.txt','.env')
-    Get-ChildItem -LiteralPath $ProjectRoot -Force |
-        Where-Object { $_.Name -notin $exclude -and $_.Name -notlike '.env.*' } |
-        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $PackageDir -Recurse -Force }
+    $robocopy = Get-Command robocopy.exe -ErrorAction Stop
+    $excludedDirectories = @(
+        (Join-Path $ProjectRoot '.git'),
+        (Join-Path $ProjectRoot '.serena'),
+        (Join-Path $ProjectRoot '.agents'),
+        (Join-Path $ProjectRoot '.portable-build'),
+        (Join-Path $ProjectRoot 'dist'),
+        (Join-Path $ProjectRoot 'node_modules'),
+        (Join-Path $ProjectRoot 'apps/desktop/node_modules'),
+        (Join-Path $ProjectRoot 'apps/desktop/dist'),
+        (Join-Path $ProjectRoot 'apps/desktop/src-tauri/target'),
+        (Join-Path $ProjectRoot 'apps/desktop/src-tauri/resources'),
+        (Join-Path $ProjectRoot 'apps/desktop/src-tauri/icons')
+    )
+    $copyArgs = @($ProjectRoot,$PackageDir,'/E','/COPY:DAT','/DCOPY:DAT','/R:1','/W:1','/NFL','/NDL','/NJH','/NJS','/NP','/XD') + $excludedDirectories + @('/XF','API_KEY.txt','.env','.env.*')
+    & $robocopy.Source @copyArgs
+    if ($LASTEXITCODE -ge 8) { throw "Project staging copy failed with robocopy exit code $LASTEXITCODE." }
+
+    foreach ($generatedPath in @(
+        'apps/desktop/node_modules',
+        'apps/desktop/dist',
+        'apps/desktop/src-tauri/target',
+        'apps/desktop/src-tauri/resources',
+        'apps/desktop/src-tauri/icons'
+    )) {
+        $generated = Join-Path $PackageDir $generatedPath
+        if (Test-Path $generated) { Remove-Item -LiteralPath $generated -Recurse -Force }
+    }
 
     $secretFiles = @(Get-ChildItem -LiteralPath $PackageDir -Recurse -Force -File |
         Where-Object { $_.Name -eq 'API_KEY.txt' -or $_.Name -eq '.env' -or $_.Name -like '.env.*' })
@@ -82,19 +106,27 @@ try {
     if (-not (Test-Path $nodeExe) -or -not (Test-Path $npmCmd)) { throw 'Portable Node.js runtime or npm is missing.' }
 
     $stagedBridge = Join-Path $PackageDir 'remote-mcp-bridge'
-    $bridgeClient = Join-Path $stagedBridge 'node_modules\@modelcontextprotocol\client\package.json'
-    if (-not (Test-Path $bridgeClient)) {
-        if (-not (Test-Path (Join-Path $stagedBridge 'package-lock.json'))) {
-            throw 'Bridge package-lock.json is missing; cannot install reproducible dependencies.'
-        }
-        Write-Host 'Installing Bridge dependencies into the staged package...'
+    if (-not (Test-Path (Join-Path $stagedBridge 'package-lock.json'))) {
+        throw 'Bridge package-lock.json is missing; cannot install reproducible dependencies.'
+    }
+    & $npmCmd ls --prefix $stagedBridge --depth=0 *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host 'Bridge dependencies are missing or incomplete; repairing staged dependencies with npm ci...'
         & $npmCmd ci --prefix $stagedBridge --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
     } else {
-        Write-Host 'Bridge dependencies are already present in the staged package.'
+        Write-Host 'Bridge direct dependencies passed npm ls validation.'
     }
 
-    if (-not (Test-Path $bridgeClient)) { throw 'Bridge dependencies are missing from the package.' }
+    foreach ($requiredDependency in @(
+        'node_modules\\@modelcontextprotocol\\client\\package.json',
+        'node_modules\\@modelcontextprotocol\\server\\package.json',
+        'node_modules\\zod\\package.json'
+    )) {
+        if (-not (Test-Path (Join-Path $stagedBridge $requiredDependency))) {
+            throw "Bridge dependency is missing from the package: $requiredDependency"
+        }
+    }
 
     $zipName = "TunnelDashboard-Windows-x64-Node22-$($release.version)-$BuildStamp.zip"
     $zipPath = Join-Path $DistDir $zipName
@@ -116,7 +148,18 @@ try {
         $badEntries = @($zip.Entries | Where-Object { $_.FullName -match '(^|/)(API_KEY\.txt|\.env|\.env\.[^/]+)$' })
         if ($badEntries.Count -gt 0) { throw "ZIP contains secret files: $($badEntries.FullName -join ', ')" }
         $names = @($zip.Entries.FullName | ForEach-Object { ($_ -replace '\\','/').TrimStart('./') })
-        foreach ($required in @('runtime/node.exe','remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json')) {
+        foreach ($required in @(
+            'runtime/node.exe',
+            'server.mjs',
+            'package.json',
+            'Start-Dashboard.bat',
+            'scripts/Start-Dashboard.ps1',
+            'remote-mcp-bridge/index.mjs',
+            'remote-mcp-bridge/package-lock.json',
+            'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json',
+            'remote-mcp-bridge/node_modules/@modelcontextprotocol/server/package.json',
+            'remote-mcp-bridge/node_modules/zod/package.json'
+        )) {
             if ($required -notin $names) { throw "Required package file is missing: $required" }
         }
         foreach ($entry in $zip.Entries) {
@@ -134,6 +177,7 @@ try {
 
     Write-Host ''
     Write-Host 'PORTABLE_BUILD_SUCCESS'
+    Write-Host "PORTABLE_STAGING=$PackageDir"
     Write-Host "PORTABLE_PACKAGE=$zipPath"
     Write-Host "NODE_VERSION=$($release.version)"
     Write-Host "ZIP_SIZE_BYTES=$((Get-Item $zipPath).Length)"

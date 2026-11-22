@@ -32,6 +32,10 @@ Thumbs.db
 # Redundant vendor archive (executables are included)
 remote-mcp-bridge/vendor/tunnel-client/*.zip
 
+# Generated desktop backend resources and icons
+apps/desktop/src-tauri/resources/
+apps/desktop/src-tauri/icons/
+
 # Tauri / Rust build output
 **/src-tauri/target/
 **/src-tauri/gen/schemas/

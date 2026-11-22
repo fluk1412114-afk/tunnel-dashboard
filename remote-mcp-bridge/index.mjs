@@ -7,15 +7,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { appendRotatingJsonl } from './activity-log.mjs';
+import { registerEdgeBrowserTools } from './edge-browser.mjs';
 import { registerUpstreamTools, closeUpstreams, getUpstreamStatuses } from './upstreams.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
 const PROJECT = path.resolve(process.env.TUNNEL_DASHBOARD_PROJECT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
-const META_ROOT = path.join(PROFILE, '.agents', 'skills', 'meta');
 const ALLOWED_ROOTS = [
   PROJECT,
   path.join(PROFILE, 'Documents'),
@@ -24,9 +23,11 @@ const ALLOWED_ROOTS = [
   path.join(PROFILE, 'Claude')
 ].map(p => path.resolve(p));
 const server = new McpServer({ name: 'remote', version: '1.0.0' });
-const USAGE_FILE = path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard', 'usage.jsonl');
-const ACTIVITY_FILE = path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard', 'activity.jsonl');
-const SESSION_USAGE_FILE = path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard', 'session-usage.json');
+const DATA_ROOT = path.resolve(process.env.TUNNEL_DASHBOARD_DATA_DIR || path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard'));
+const INSTANCE_ID = String(process.env.TUNNEL_DASHBOARD_INSTANCE_ID || 'legacy').replace(/[^a-zA-Z0-9_-]/g, '_');
+const USAGE_FILE = path.join(DATA_ROOT, 'usage.jsonl');
+const ACTIVITY_FILE = path.join(DATA_ROOT, 'activity.jsonl');
+const SESSION_USAGE_FILE = path.join(DATA_ROOT, 'session-usage.json');
 const SESSION_STARTED_AT = new Date().toISOString();
 await fs.mkdir(path.dirname(SESSION_USAGE_FILE), { recursive: true });
 try {
@@ -42,7 +43,7 @@ function buildActivityDetails(name, args) {
   const input = args?.[0] && typeof args[0] === 'object' ? args[0] : {};
   const toolName = String(name).split('__').at(-1);
   if (toolName === 'work_trace') return { kind: 'work-trace', action: String(input.action || ''), goal: String(input.goal || '').slice(0, 1000), summary: String(input.summary || '').slice(0, 2000), rationale: String(input.rationale || '').slice(0, 1500) };
-  const rawPath = input.path || input.file_path || input.relative_path;
+  const rawPath = input.path ?? input.file_path ?? input.relative_path ?? input.filePath ?? input.relativePath ?? input.target_path ?? input.targetPath;
   const filePath = typeof rawPath === 'string' ? rawPath.slice(0, 1200) : '';
   if (['run_powershell', 'run_powershell_batch', 'execute_shell_command', 'start_process'].includes(toolName)) {
     const command = String(input.command || (Array.isArray(input.commands) ? input.commands.join(String.fromCharCode(10)) : ''))
@@ -51,17 +52,17 @@ function buildActivityDetails(name, args) {
       .replace(/((?:--?|\/)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s+)(?:"[^"]*"|'[^']*'|[^\s]+)/gi, '$1[REDACTED]')
       .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED]')
       .slice(0, 5000);
-    return { kind: 'command', label: 'เธเธณเธชเธฑเนเธเธ—เธตเนเธฃเธฑเธ', command, cwd: String(input.cwd || PROJECT).slice(0, 1200) };
+    return { kind: 'command', label: 'เน€เธยเน€เธเธ“เน€เธเธเน€เธเธ‘เน€เธยเน€เธยเน€เธโ€”เน€เธเธ•เน€เธยเน€เธเธเน€เธเธ‘เน€เธย', command, cwd: String(input.cwd || PROJECT).slice(0, 1200) };
   }
   if (['read_file', 'read_multiple_files'].includes(toolName)) {
     const paths = Array.isArray(input.paths) ? input.paths : [filePath];
-    return { kind: 'file', action: 'read', label: 'เธญเนเธฒเธเนเธเธฅเน', path: paths.filter(Boolean).map(value => String(value).slice(0, 1200)).join('\n') };
+    return { kind: 'file', action: 'read', label: 'เน€เธเธเน€เธยเน€เธเธ’เน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธย', path: paths.filter(Boolean).map(value => String(value).slice(0, 1200)).join('\n') };
   }
-  if (['write_file', 'create_text_file'].includes(toolName)) return { kind: 'file', action: 'write', label: 'เน€เธเธตเธขเธเนเธเธฅเน', path: filePath };
-  if (['edit_block', 'replace_content', 'replace_in_files'].includes(toolName)) return { kind: 'file', action: 'edit', label: 'เนเธเนเนเธเนเธเธฅเน', path: filePath || 'เนเธเธฅเนเนเธเนเธเธฃเน€เธเธเธ•เน' };
-  if (['list_directory', 'list_dir'].includes(toolName)) return { kind: 'directory', action: 'list', label: 'เธ”เธนเธฃเธฒเธขเธเธฒเธฃเนเธเนเธเธฅเน€เธ”เธญเธฃเน', path: filePath || '.' };
-  if (toolName === 'create_directory') return { kind: 'directory', action: 'create', label: 'เธชเธฃเนเธฒเธเนเธเธฅเน€เธ”เธญเธฃเน', path: filePath };
-  if (toolName === 'move_file') return { kind: 'file', action: 'move', label: 'เธขเนเธฒเธขเนเธเธฅเน', path: String(input.source || '') + '\n-> ' + String(input.destination || '') };
+  if (['write_file', 'create_text_file'].includes(toolName)) return { kind: 'file', action: 'write', label: 'เน€เธโฌเน€เธยเน€เธเธ•เน€เธเธเน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธย', path: filePath };
+  if (['edit_block', 'replace_content', 'replace_in_files'].includes(toolName)) return { kind: 'file', action: 'edit', label: 'เน€เธยเน€เธยเน€เธยเน€เธยเน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธย', path: filePath || 'เน€เธยเน€เธยเน€เธเธ…เน€เธยเน€เธยเน€เธยเน€เธยเน€เธยเน€เธเธเน€เธโฌเน€เธยเน€เธยเน€เธโ€ขเน€เธย' };
+  if (['list_directory', 'list_dir'].includes(toolName)) return { kind: 'directory', action: 'list', label: 'เน€เธโ€เน€เธเธเน€เธเธเน€เธเธ’เน€เธเธเน€เธยเน€เธเธ’เน€เธเธเน€เธยเน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธโฌเน€เธโ€เน€เธเธเน€เธเธเน€เธย', path: filePath || '.' };
+  if (toolName === 'create_directory') return { kind: 'directory', action: 'create', label: 'เน€เธเธเน€เธเธเน€เธยเน€เธเธ’เน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธโฌเน€เธโ€เน€เธเธเน€เธเธเน€เธย', path: filePath };
+  if (toolName === 'move_file') return { kind: 'file', action: 'move', label: 'เน€เธเธเน€เธยเน€เธเธ’เน€เธเธเน€เธยเน€เธยเน€เธเธ…เน€เธย', path: String(input.source || '') + '\n-> ' + String(input.destination || '') };
   return null;
 }
 let activeToolCalls = 0;
@@ -69,7 +70,7 @@ let activeTrace = null;
 let draining = false;
 const registerTool = server.registerTool.bind(server);
 server.registerTool = (name, config, handler) => registerTool(name, config, async (...args) => {
-  if (draining) return { isError: true, content: [{ type: 'text', text: 'Bridge is draining for CDP handover; retry on the active Bridge.' }] };
+  if (draining) return { isError: true, content: [{ type: 'text', text: 'Bridge is draining for handover; retry on the active Bridge.' }] };
   activeToolCalls++;
   const started = Date.now();
   const startedAt = new Date().toISOString();
@@ -177,39 +178,6 @@ async function desktopAction(action, options = {}) {
   });
 }
 
-let cdpBrowser = null;
-let cdpEndpoint = null;
-let cdpConnectPromise = null;
-function clearCdpBrowser(browser) {
-  if (!browser || cdpBrowser === browser) {
-    cdpBrowser = null;
-    cdpEndpoint = null;
-  }
-}
-async function getCdpBrowser() {
-  if (cdpBrowser?.isConnected()) return cdpBrowser;
-  if (cdpConnectPromise) return cdpConnectPromise;
-  cdpConnectPromise = (async () => {
-    const req = createRequire(path.join(META_ROOT, 'package.json'));
-    const { chromium } = req('playwright');
-    const { findCdpEndpoint } = req(path.join(META_ROOT, 'scripts', 'find-cdp-endpoint.js'));
-    const endpoint = await findCdpEndpoint();
-    const browser = await chromium.connectOverCDP(endpoint, { timeout: 10000 });
-    cdpBrowser = browser;
-    cdpEndpoint = endpoint;
-    browser.on('disconnected', () => clearCdpBrowser(browser));
-    return browser;
-  })();
-  try {
-    return await cdpConnectPromise;
-  } finally {
-    cdpConnectPromise = null;
-  }
-}
-function getCdpPages(browser) {
-  return browser.contexts().flatMap(context => context.pages());
-}
-
 server.registerTool('system_info', { description: 'Read basic Windows system, user, Node.js and memory information.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => textResult({ platform: os.platform(), release: os.release(), hostname: os.hostname(), user: USER, node: process.version, cwd: process.cwd(), totalMemory: os.totalmem(), freeMemory: os.freemem() }));
 
 server.registerTool('list_directory', { description: 'List files and folders inside approved user folders or C:\\Project.', inputSchema: z.object({ path: z.string() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, true); const entries = await fs.readdir(target, { withFileTypes: true }); return textResult(await Promise.all(entries.map(async e => { const full = path.join(target, e.name); let size = null; try { if (e.isFile()) size = (await fs.stat(full)).size; } catch { } return { name: e.name, type: e.isDirectory() ? 'directory' : 'file', size }; }))); } catch (e) { return errorResult(e); } });
@@ -234,24 +202,14 @@ server.registerTool('desktop_type_text', { description: 'Paste text into the cur
 
 server.registerTool('desktop_keypress', { description: 'Send a Windows SendKeys sequence to the focused application, e.g. {ENTER}, ^l, or %({TAB}).', inputSchema: z.object({ keys: z.string().min(1).max(100) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ keys }) => { try { return textResult(await desktopAction('KeyPress', { key: keys })); } catch (e) { return errorResult(e); } });
 
-server.registerTool('browser_status', { description: 'Check the existing dedicated Meta AI Edge CDP profile. Establishes or reuses the persistent Bridge CDP connection; after disconnect it reconnects through the dedicated endpoint finder and never launches or attaches to another profile.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const reusedConnection = Boolean(cdpBrowser?.isConnected() && cdpEndpoint); try { const browser = await getCdpBrowser(); if (!browser.isConnected() || !cdpEndpoint) throw new Error('CDP connection is not active.'); return textResult({ connected: true, endpoint: cdpEndpoint, profile: path.join(process.env.LOCALAPPDATA || '', 'MetaAI-CDP-Profile'), reusedConnection }); } catch (e) { clearCdpBrowser(); return textResult({ connected: false, reason: e.message }); } });
-
-server.registerTool('browser_tabs', { description: 'List tabs in the existing dedicated Meta AI Edge CDP profile. Reuses the Bridge CDP connection and reads tab titles concurrently.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { try { const browser = await getCdpBrowser(); const tabs = await Promise.all(browser.contexts().flatMap((context, ci) => context.pages().map(async (page, pi) => { let title = ''; try { title = await page.title(); } catch { } return { context: ci, tab: pi, url: page.url(), title }; }))); return textResult(tabs); } catch (e) { return errorResult(e); } });
-
-server.registerTool('browser_click', { description: 'Click a CSS selector in the existing dedicated Meta AI Edge CDP profile.', inputSchema: z.object({ selector: z.string().min(1).max(1000), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ selector, tab }) => { try { const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].locator(selector).click({ timeout: 10000 }); return textResult({ clicked: selector, url: pages[tab].url() }); } catch (e) { return errorResult(e); } });
-
-server.registerTool('browser_fill', { description: 'Fill a CSS selector in the existing dedicated Meta AI Edge CDP profile.', inputSchema: z.object({ selector: z.string().min(1).max(1000), text: z.string().max(10000), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ selector, text, tab }) => { try { const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].locator(selector).fill(text, { timeout: 10000 }); return textResult({ filled: selector, url: pages[tab].url() }); } catch (e) { return errorResult(e); } });
-
-server.registerTool('browser_screenshot', { description: 'Capture the current tab in the existing dedicated Meta AI Edge CDP profile.', inputSchema: z.object({ tab: z.number().int().min(0).default(0) }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ tab }) => { try { const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); const image = await pages[tab].screenshot({ type: 'png' }); return { content: [{ type: 'image', data: image.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } });
-
-server.registerTool('browser_navigate', { description: 'Navigate a tab in the existing dedicated Meta AI Edge CDP profile to an HTTP or HTTPS URL.', inputSchema: z.object({ url: z.string().url(), tab: z.number().int().min(0).default(0) }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ url, tab }) => { try { if (!/^https?:/i.test(url)) throw new Error('Only http and https URLs are allowed.'); const browser = await getCdpBrowser(); const pages = getCdpPages(browser); if (!pages[tab]) throw new Error(`Tab ${tab} not found.`); await pages[tab].goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }); return textResult({ url: pages[tab].url(), title: await pages[tab].title() }); } catch (e) { return errorResult(e); } });
-
-const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}${INSTANCE_ID === 'legacy' ? '' : '-'+INSTANCE_ID}`;
 let handoverServer = null;
 
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 let shutdownPromise = null;
+let browserShutdown = async () => {};
+
 async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
   if (shutdownPromise) return shutdownPromise;
   shutdownPromise = (async () => {
@@ -265,9 +223,8 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
       return false;
     }
     process.stderr.write('[remote] Bridge shutdown: ' + reason + '; remaining tool calls=' + activeToolCalls + '\n');
-    try { if (cdpBrowser?.isConnected()) await cdpBrowser.close(); }
-    catch (error) { process.stderr.write('[remote] CDP disconnect warning: ' + error.message + '\n'); }
-    clearCdpBrowser();
+    try { await browserShutdown(); }
+    catch (error) { process.stderr.write('[remote] Edge browser shutdown warning: ' + error.message + '\\n'); }
     try { await closeUpstreams(); }
     catch (error) { process.stderr.write('[remote] Upstream shutdown warning: ' + error.message + '\n'); }
     try { await server.close(); }
@@ -286,7 +243,7 @@ async function drainForHandover(socket) {
     socket.end(JSON.stringify({ status: 'already-draining' }) + '\n');
     return;
   }
-  await shutdownBridge('CDP handover request', socket, true);
+  await shutdownBridge('MCP Bridge handover request', socket, true);
 }
 
 async function requestPreviousBridgeHandover() {
@@ -375,20 +332,25 @@ server.registerTool('work_trace', {
   return textResult(ended);
 });
 let previousBridge = { status: 'not-checked' };
-try {
-  await getCdpBrowser();
-  previousBridge = await requestPreviousBridgeHandover();
-} catch (error) {
-  previousBridge = { status: 'skipped', error: error.message };
+if (process.env.TUNNEL_DASHBOARD_SKIP_HANDOVER === '1') {
+  previousBridge = { status: 'skipped-for-test' };
+} else {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    previousBridge = await requestPreviousBridgeHandover();
+    if (!['busy', 'ended-before-release', 'already-draining'].includes(previousBridge.status)) break;
+    await delay(500);
+  }
+  if (['busy', 'timeout', 'ended-before-release', 'already-draining'].includes(previousBridge.status)) {
+    throw new Error('Previous MCP Bridge is still active; refusing to start a second Edge listener. Retry after it becomes idle.');
+  }
 }
 if (previousBridge.status === 'released') {
-  process.stderr.write('[remote] Previous Bridge ' + previousBridge.pid + ' drained and released CDP.\n');
-} else if (previousBridge.status !== 'not-running') {
-  process.stderr.write('[remote] Previous Bridge handover: ' + JSON.stringify(previousBridge) + '\n');
+  process.stderr.write('[remote] Previous Bridge ' + previousBridge.pid + ' drained and released.\\n');
+} else if (!['not-running', 'skipped-for-test'].includes(previousBridge.status)) {
+  process.stderr.write('[remote] Previous Bridge handover: ' + JSON.stringify(previousBridge) + '\\n');
 }
-if (previousBridge.status !== 'busy' && previousBridge.status !== 'timeout' && previousBridge.status !== 'ended-before-release') {
-  await startHandoverServer();
-}
+browserShutdown = await registerEdgeBrowserTools(server, DATA_ROOT, { listen: process.env.TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER !== '1' });
+if (process.env.TUNNEL_DASHBOARD_SKIP_HANDOVER !== '1') await startHandoverServer();
 const onMcpInputClosed = () => { void shutdownBridge('MCP stdin closed'); };
 if (process.stdin.readableEnded || process.stdin.destroyed) setImmediate(onMcpInputClosed);
 else {

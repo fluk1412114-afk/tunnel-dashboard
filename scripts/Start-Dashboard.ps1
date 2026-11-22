@@ -1,3 +1,5 @@
+param([switch]$Restart)
+
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
@@ -5,6 +7,15 @@ $Node = $env:NODE_EXE
 $Server = Join-Path $Root 'server.mjs'
 $Port = 3211
 $Base = "http://127.0.0.1:$Port"
+$LogDirectory = Join-Path $env:LOCALAPPDATA 'TunnelDashboard'
+New-Item -ItemType Directory -Force -Path $LogDirectory | Out-Null
+$RunStamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+$StdoutLog = Join-Path $LogDirectory "dashboard-startup-$RunStamp.stdout.log"
+$StderrLog = Join-Path $LogDirectory "dashboard-startup-$RunStamp.stderr.log"
+$serverProcess = $null
+$script:LastReadyError = 'Readiness check has not run.'
+$ReadinessTimeoutSeconds = 5
+$ReadinessRequestTimeoutSeconds = 2
 
 if (-not $Node -or -not (Test-Path -LiteralPath $Node -PathType Leaf)) {
     $nodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue
@@ -26,35 +37,108 @@ function Get-DashboardPortOwners {
 function Test-ThisDashboardProcess($Owner) {
     if (-not $Owner.ExecutablePath -or -not $Owner.CommandLine) { return $false }
     $sameNode = [string]::Equals([IO.Path]::GetFileName($Owner.ExecutablePath), 'node.exe', [StringComparison]::OrdinalIgnoreCase)
+    if (-not $sameNode) { return $false }
     $command = $Owner.CommandLine.Replace('"', '')
-    $sameEntry = $command.IndexOf($Server, [StringComparison]::OrdinalIgnoreCase) -ge 0
-    return ($sameNode -and $sameEntry)
+    if ($command.IndexOf($Server, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    # Older launchers passed the relative entry name; confirm ownership through the PID reported by its health endpoint.
+    if ($command -notmatch '(?i)(^|[\\/ ])server\.mjs(\s|$)') { return $false }
+    try {
+        $health = Invoke-RestMethod -Uri "$Base/healthz" -TimeoutSec $ReadinessRequestTimeoutSeconds -ErrorAction Stop
+        return ($health.service -eq 'tunnel-dashboard' -and [int]$health.pid -eq [int]$Owner.ProcessId)
+    } catch {
+        try {
+            $legacy = Invoke-RestMethod -Uri "$Base/api/status" -TimeoutSec $ReadinessRequestTimeoutSeconds -ErrorAction Stop
+            return ($null -ne $legacy.startupStage -and $null -ne $legacy.connectionState -and $legacy.profile -eq 'remote-mcp')
+        } catch { return $false }
+    }
 }
 function Test-DashboardHttpReady {
     try {
-        $status = Invoke-RestMethod -Uri "$Base/api/status" -TimeoutSec 2
-        if ($null -eq $status -or $status.PSObject.Properties.Name -notcontains 'setupRequired' -or $status.PSObject.Properties.Name -notcontains 'running') { return $false }
-        $ui = Invoke-WebRequest -Uri "$Base/ui" -TimeoutSec 2 -UseBasicParsing
-        return ($ui.StatusCode -eq 200 -and $ui.Content -match '<html')
-    } catch { return $false }
+        $isHealthy = $false
+        try {
+            $health = Invoke-RestMethod -Uri "$Base/healthz" -TimeoutSec $ReadinessRequestTimeoutSeconds -ErrorAction Stop
+            $isHealthy = ($null -ne $health -and $health.ok -eq $true -and $health.service -eq 'tunnel-dashboard')
+        } catch {
+            # Backward compatibility with Dashboard versions that expose only /api/status.
+            $legacy = Invoke-RestMethod -Uri "$Base/api/status" -TimeoutSec $ReadinessRequestTimeoutSeconds -ErrorAction Stop
+            $isHealthy = ($null -ne $legacy.startupStage -and $null -ne $legacy.connectionState -and $legacy.profile -eq 'remote-mcp')
+        }
+        if (-not $isHealthy) {
+            $script:LastReadyError = 'Dashboard health endpoint returned an unexpected response.'
+            return $false
+        }
+        $ui = Invoke-WebRequest -Uri "$Base/ui" -TimeoutSec $ReadinessRequestTimeoutSeconds -UseBasicParsing
+        if ($ui.StatusCode -ne 200 -or $ui.Content -notmatch '<html') {
+            $script:LastReadyError = "UI health check failed. HTTP $($ui.StatusCode); HTML=$($ui.Content -match '<html')."
+            return $false
+        }
+        $script:LastReadyError = ''
+        return $true
+    } catch {
+        $script:LastReadyError = $_.Exception.Message
+        return $false
+    }
+}
+function Get-StartupLogTail([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '(not created)' }
+    return ((Get-Content -LiteralPath $Path -Tail 30 -ErrorAction SilentlyContinue) -join [Environment]::NewLine)
 }
 
 $owners = @(Get-DashboardPortOwners)
 if ($owners.Count -gt 0) {
     $ours = @($owners | Where-Object { Test-ThisDashboardProcess $_ })
-    if ($ours.Count -eq 0) {
+    if ($ours.Count -eq 0 -or $ours.Count -ne $owners.Count) {
         $details = ($owners | ForEach-Object { "PID $($_.ProcessId): $($_.ExecutablePath) $($_.CommandLine)" }) -join [Environment]::NewLine
-        throw "Port $Port is occupied by another process; refusing to interfere.`n$details"
+        throw "Port $Port is occupied by another or mixed process owner; refusing to interfere.`n$details"
+    }
+    if ($Restart) {
+        foreach ($owner in $ours) {
+            $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($owner.ProcessId)" -ErrorAction SilentlyContinue
+            if (-not $current -or -not (Test-ThisDashboardProcess ([pscustomobject]@{ ProcessId=[int]$current.ProcessId; ExecutablePath=[string]$current.ExecutablePath; CommandLine=[string]$current.CommandLine }))) {
+                throw "Dashboard PID $($owner.ProcessId) changed identity during restart; refusing to stop it."
+            }
+            Stop-Process -Id $owner.ProcessId -Force -ErrorAction Stop
+        }
+        $stopTimer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            Start-Sleep -Milliseconds 200
+            $remaining = @(Get-DashboardPortOwners)
+            if ($remaining.Count -eq 0) { break }
+            if (@($remaining | Where-Object { Test-ThisDashboardProcess $_ }).Count -eq 0) {
+                throw 'Port became occupied by a different process during Dashboard restart; refusing to interfere.'
+            }
+        } while ($stopTimer.Elapsed.TotalSeconds -lt 15)
+        $stopTimer.Stop()
+        if (@(Get-DashboardPortOwners).Count -gt 0) { throw "Dashboard did not release port $Port within 15 seconds; no replacement process was launched." }
+        $serverProcess = Start-Process -FilePath $Node -ArgumentList ('"' + $Server + '"') -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput $StdoutLog -RedirectStandardError $StderrLog -PassThru
     }
 } else {
-    Start-Process -FilePath $Node -ArgumentList ('"' + $Server + '"') -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
+    $serverProcess = Start-Process -FilePath $Node -ArgumentList ('"' + $Server + '"') -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput $StdoutLog -RedirectStandardError $StderrLog -PassThru
 }
 
 $ready = $false
-for ($attempt = 0; $attempt -lt 60; $attempt++) {
+$readinessTimer = [Diagnostics.Stopwatch]::StartNew()
+while ($readinessTimer.Elapsed.TotalSeconds -lt $ReadinessTimeoutSeconds) {
     if (Test-DashboardHttpReady) { $ready = $true; break }
-    Start-Sleep -Milliseconds 500
+    if ($readinessTimer.Elapsed.TotalSeconds -ge $ReadinessTimeoutSeconds) { break }
+    Start-Sleep -Milliseconds 100
 }
-if (-not $ready) { throw "Dashboard API/UI did not become ready on $Base within 30 seconds. See Dashboard logs; browser was not opened." }
+$readinessTimer.Stop()
+if (-not $ready) {
+    $processState = 'Existing Dashboard process or process state unavailable.'
+    if ($serverProcess) {
+        $serverProcess.Refresh()
+        $processState = if ($serverProcess.HasExited) { "Launched Node process exited with code $($serverProcess.ExitCode)." } else { "Launched Node process is still running (PID $($serverProcess.Id))." }
+    }
+    $diagnostic = @(
+        "Last readiness check: $script:LastReadyError",
+        $processState,
+        "Node stdout log: $StdoutLog",
+        (Get-StartupLogTail $StdoutLog),
+        "Node stderr log: $StderrLog",
+        (Get-StartupLogTail $StderrLog)
+    ) -join [Environment]::NewLine
+    throw "Dashboard health/UI did not become ready on $Base within $ReadinessTimeoutSeconds seconds. Browser was not opened.`n$diagnostic"
+}
 Start-Process "$Base/ui"
 Write-Output "Dashboard is healthy: $Base/ui"

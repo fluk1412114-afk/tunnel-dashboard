@@ -17,9 +17,16 @@ function Write-AutoStartLog([string]$Message) {
     Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8
 }
 
+function Test-DashboardHealth {
+    try {
+        $health = Invoke-RestMethod -Uri "$base/healthz" -TimeoutSec 3
+        return ($health.ok -eq $true -and $health.service -eq 'tunnel-dashboard')
+    } catch { return $false }
+}
+
 function Get-DashboardStatus {
     try {
-        $value = Invoke-RestMethod -Uri "$base/api/status" -TimeoutSec 3
+        $value = Invoke-RestMethod -Uri "$base/api/status" -TimeoutSec 15
         if ($null -eq $value -or
             $value.PSObject.Properties.Name -notcontains 'setupRequired' -or
             $value.PSObject.Properties.Name -notcontains 'running') { return $null }
@@ -48,28 +55,42 @@ try {
     $NodePath = (Resolve-Path -LiteralPath $NodePath).Path
     Write-AutoStartLog "Starting/checking Dashboard. Node=$NodePath"
 
-    # Reuse a responding Dashboard; do not spawn another process if the port is occupied.
-    $status = Get-DashboardStatus
-    if (-not $status) {
+    # Check the lightweight server/UI health separately from the slower aggregate status API.
+    $healthReady = Test-DashboardHealth
+    $status = if ($healthReady) { Get-DashboardStatus } else { $null }
+    if (-not $healthReady) {
         $listener = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
         if ($listener.Count -gt 0) {
             $owners = @($listener | Select-Object -ExpandProperty OwningProcess -Unique)
-            Write-AutoStartLog ("Port $port is occupied but Dashboard API did not identify itself. No second process started. PID(s): " + ($owners -join ','))
+            Write-AutoStartLog ("Port $port is occupied but Dashboard health check failed. No second process started. PID(s): " + ($owners -join ','))
             exit 11
         }
 
         Start-Process -FilePath $NodePath -ArgumentList ('"' + $server + '"') -WorkingDirectory $root -WindowStyle Hidden | Out-Null
-        Write-AutoStartLog 'Dashboard process launched; waiting for local API.'
-
-        for ($attempt = 1; $attempt -le 40; $attempt++) {
-            Start-Sleep -Seconds 3
-            $status = Get-DashboardStatus
-            if ($status) { break }
+        Write-AutoStartLog 'Dashboard process launched; waiting for lightweight health endpoint.'
+        $healthDeadline = [DateTime]::UtcNow.AddSeconds(120)
+        while ([DateTime]::UtcNow -lt $healthDeadline) {
+            if (Test-DashboardHealth) { $healthReady = $true; break }
+            Start-Sleep -Seconds 1
         }
     }
 
+    if ($healthReady -and -not $status) {
+        Write-AutoStartLog 'Dashboard HTTP server is healthy; waiting for aggregate API status.'
+        $statusDeadline = [DateTime]::UtcNow.AddSeconds(120)
+        while ([DateTime]::UtcNow -lt $statusDeadline) {
+            $status = Get-DashboardStatus
+            if ($status) { break }
+            Start-Sleep -Seconds 2
+        }
+    }
+
+    if (-not $healthReady) {
+        Write-AutoStartLog 'ERROR: Dashboard health endpoint did not become ready within 120 seconds.'
+        exit 11
+    }
     if (-not $status) {
-        Write-AutoStartLog 'ERROR: Dashboard API did not become ready within 120 seconds.'
+        Write-AutoStartLog 'ERROR: Dashboard HTTP server is healthy, but /api/status did not return the expected schema within 120 seconds.'
         exit 11
     }
 

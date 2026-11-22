@@ -9,9 +9,9 @@ New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 function Log([string]$Message) { Add-Content -LiteralPath $LogFile -Encoding UTF8 -Value ('[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'),$Message) }
 function Test-Healthy {
     try {
-        $s = Invoke-RestMethod -Uri "$Base/api/status" -TimeoutSec 8
-        if ($null -eq $s -or $s.PSObject.Properties.Name -notcontains 'running') { return $false }
-        $u = Invoke-WebRequest -Uri "$Base/ui" -UseBasicParsing -TimeoutSec 8
+        $health = Invoke-RestMethod -Uri "$Base/healthz" -TimeoutSec 3
+        if ($null -eq $health -or $health.ok -ne $true -or $health.service -ne 'tunnel-dashboard') { return $false }
+        $u = Invoke-WebRequest -Uri "$Base/ui" -UseBasicParsing -TimeoutSec 3
         return ($u.StatusCode -eq 200 -and $u.Content -match '<html')
     } catch { return $false }
 }

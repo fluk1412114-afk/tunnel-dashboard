@@ -6,8 +6,10 @@ import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawn,execFileSync} from 'node:child_process';
+import {createTunnelManager} from './multi-tunnel.mjs';
 
 const ROOT=path.dirname(fileURLToPath(import.meta.url));
+const DASHBOARD_VERSION=JSON.parse(await fs.readFile(path.join(ROOT,'package.json'),'utf8')).version;
 const HOST='127.0.0.1',PORT=3211,TUNNEL_PORT=25836;
 const PROFILE=path.join(process.env.APPDATA||'','tunnel-client','remote-mcp.yaml');
 const EXE=path.join(process.env.APPDATA||'','MCPAIPluginTunnelManagerFlutter','bin','tunnel-client.exe');
@@ -33,6 +35,7 @@ const BRIDGE_COMMAND='"'+process.execPath.replace(/\\/g,'/')+'" "'+BRIDGE_ENTRY.
 const SERENA_EXE=path.join(os.homedir(),'.local','bin','serena.exe');
 const UV_EXE=path.join(os.homedir(),'.local','bin','uv.exe');
 const SERENA_CONFIG=path.join(STORE,'serena-project.json');
+const multiTunnel=createTunnelManager({store:STORE,localStore:LOCAL_STORE,legacyProfile:PROFILE,legacyCredential:CREDENTIAL,tunnelExe:EXE,bridgeCommand:BRIDGE_COMMAND,project:getSerenaProject,serenaExe:SERENA_EXE,legacyStartupId:()=>startupId});
 let serenaInstallState='idle',serenaInstallStage='idle',serenaInstallMessage='',serenaInstallPromise=null;
 let uvInstallState='idle',uvInstallMessage='',uvInstallPromise=null;
 
@@ -149,7 +152,7 @@ function classifyTunnelFailure(message,logText=''){
 }
 function ps(script,input){
   return execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
-    input,encoding:'utf8',windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,TUNNEL_DASHBOARD_EXE:EXE}
+    input,encoding:'utf8',windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...process.env,TUNNEL_DASHBOARD_EXE:EXE,TUNNEL_DASHBOARD_ROOT:ROOT,TUNNEL_DASHBOARD_ROOT_PID:String(process.pid)}
   }).trim();
 }
 async function getPid(){
@@ -445,7 +448,7 @@ async function liveLogs(){
   try{for(const line of lines(await readTailText(EVENT_FILE,256*1024)).slice(-40)){try{const x=JSON.parse(line),details=x.details||(/Tunnel Client already listening; no new process created/i.test(String(x.message||''))?{kind:'text',label:'Tunnel Client port check',command:'1. Probe the configured Tunnel Client port.\n2. A listener is already active.\n3. Skip process creation to avoid launching a duplicate.\nResult: alreadyRunning=true',cwd:ROOT}:null);items.push({at:x.at,source:'Dashboard',category:'dashboard',level:x.level,status:x.status||stateFor(x.level),message:x.message,details});}catch{}}}catch{}
   try{const apiLines=lines(await readTailText(API_REQUEST_LOG_FILE,512*1024)).slice(-300);let shown=0;for(let i=apiLines.length-1;i>=0&&shown<30;i--){try{const x=JSON.parse(apiLines[i]),method=String(x.method||'').toUpperCase(),failed=Number(x.statusCode)>=400;if(!failed&&method==='GET')continue;const details={kind:'text',label:'API caller details',command:['Method: '+x.method,'Endpoint: '+x.endpoint,'Source IP: '+x.sourceIp,'Browser instance: '+(x.clientInstanceId||'(legacy request)'),'User-Agent: '+x.userAgent,'Origin: '+(x.origin||'(none)'),'Referer: '+(x.referer||'(none)'),'HTTP status: '+x.statusCode,'Duration: '+x.durationMs+' ms','Request ID: '+x.requestId].join(String.fromCharCode(10))};items.push({at:x.at,source:'API Caller',category:'dashboard',level:failed?'warning':'info',status:failed?'error':'done',message:'API '+x.method+' '+x.endpoint+' -> '+x.statusCode,details});shown++;}catch{}}}catch{}
   try{const calls=new Map();for(const line of lines(await readTailText(ACTIVITY_FILE,2*1024*1024)).slice(-1200)){try{const x=JSON.parse(line);if(!x.tool)continue;const key=x.callId||('legacy-'+x.tool+'-'+x.at),prior=calls.get(key)||{},priorOutput=String(prior.output||''),chunk=String(x.outputChunk||''),legacyOutput=String(x.details?.output||'');calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at,output:(legacyOutput||chunk?((legacyOutput||priorOutput+chunk).slice(-12000)):priorOutput)});}catch{}}
-    for(const x of calls.values()){const status=x.status||'doing',at=x.startedAt||x.at,detail=status==='streaming'?'STREAMING':status==='doing'?'RUNNING':status==='error'?'FAILED':'COMPLETED',duration=status==='doing'||status==='streaming'?'IN PROGRESS':(Number(x.durationMs)||0)+' ms',details={...(x.details||{}),kind:x.details?.kind||'text',label:x.details?.label||'MCP execution trace'};details.command=[details.command||'','Trace ID: '+(x.traceId||x.callId),...(x.parentId?['Parent call ID: '+x.parentId]:[]),...(details.goal?['Task goal: '+details.goal]:[]),...(details.summary?['Task summary: '+details.summary]:[]),...(details.rationale?['Stated rationale: '+details.rationale]:[]),...(x.output?['PowerShell output:'+String.fromCharCode(10)+x.output]:[])].filter(Boolean).join(String.fromCharCode(10));items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':status==='streaming'?'streaming':'doing',message:'Tool: '+x.tool+' | '+detail+' | '+duration,details});}
+    for(const x of calls.values()){const status=x.status||'doing',at=x.startedAt||x.at,detail=status==='streaming'?'STREAMING':status==='doing'?'RUNNING':status==='error'?'FAILED':'COMPLETED',duration=status==='doing'||status==='streaming'?'IN PROGRESS':(Number(x.durationMs)||0)+' ms',details={...(x.details||{}),kind:x.details?.kind||'text',label:x.details?.label||'MCP execution trace'};details.command=[details.command||'',...(details.action?['Operation: '+details.action]:[]),...(details.path?['Target path: '+details.path]:[]),...(details.cwd?['Working directory: '+details.cwd]:[]),'Trace ID: '+(x.traceId||x.callId),...(x.parentId?['Parent call ID: '+x.parentId]:[]),...(details.goal?['Task goal: '+details.goal]:[]),...(details.summary?['Task summary: '+details.summary]:[]),...(details.rationale?['Stated rationale: '+details.rationale]:[]),...(x.output?['PowerShell output:'+String.fromCharCode(10)+x.output]:[])].filter(Boolean).join(String.fromCharCode(10));items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':status==='streaming'?'streaming':'doing',message:'Tool: '+x.tool+' | '+detail+' | '+duration,details});}
   }catch{}
   try{for(const line of lines(await readTailText(LOGFILE,160*1024)).slice(-20)){try{const x=JSON.parse(line);if(!x.msg)continue;const message=String(x.msg);if(/dispatcher forwarded command to MCP server|OnStart hook (executing|executed)|starting control-plane poller|waiting for startup catalog before first control-plane poll/i.test(message))continue;const level=String(x.level||'info').toLowerCase(),metaLines=[['Name',x.name],['Description',x.description],['Component',x.component],['Client instance',x.client_instance_id]].filter(([,v])=>v!==undefined&&v!==null&&String(v)!=='').map(([k,v])=>k+': '+String(v)),details=metaLines.length?{kind:'text',label:/metadata fetched/i.test(message)?'Tunnel metadata':'Tunnel Client event details',command:metaLines.join(String.fromCharCode(10))}:null;items.push({at:x.time||new Date().toISOString(),source:'Tunnel Client',category:'tunnel',level,status:stateFor(level),message:message.slice(0,240),details});}catch{}}}catch{}
   if(actionBusy)items.push({at:currentActivity.at,source:'Dashboard',category:'dashboard',level:'info',status:currentActivity.state,message:currentActivity.message});let clearedAt=0;try{const marker=JSON.parse(await fs.readFile(LOG_CLEAR_FILE,'utf8'));clearedAt=Date.parse(marker.at)||0;}catch{}return items.filter(item=>!clearedAt||Date.parse(item.at)>clearedAt).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,120);
@@ -655,6 +658,54 @@ async function saveId(id){
   await fs.rename(tmp,PROFILE);
   return{ok:true,tunnelId:id,created:!original};
 }
+async function projectProcesses(){
+  const script=[
+    "$ErrorActionPreference='Stop'",
+    "$rootPid=[int]$env:TUNNEL_DASHBOARD_ROOT_PID;$selfPid=$PID",
+    "$all=@(Get-CimInstance Win32_Process)",
+    "$queue=[System.Collections.Generic.Queue[int]]::new();$seen=[System.Collections.Generic.HashSet[int]]::new()",
+    "$queue.Enqueue($rootPid);[void]$seen.Add($rootPid)",
+    "while($queue.Count -gt 0){$parent=$queue.Dequeue();foreach($p in $all){$id=[int]$p.ProcessId;if([int]$p.ParentProcessId -eq $parent -and $seen.Add($id)){$queue.Enqueue($id)}}}",
+    "$items=@(foreach($p in $all){$id=[int]$p.ProcessId;if($id -eq $rootPid -or $id -eq $selfPid -or !$seen.Contains($id)){continue};[pscustomobject]@{pid=$id;parentPid=[int]$p.ParentProcessId;name=[string]$p.Name;path=[string]$p.ExecutablePath;memoryBytes=[int64]$p.WorkingSetSize}})",
+    "ConvertTo-Json -InputObject @($items) -Compress -Depth 3"
+  ].join(String.fromCharCode(10));
+  const parsed=JSON.parse(ps(script)||'[]');
+  return {root:ROOT,rootPid:process.pid,items:Array.isArray(parsed)?parsed:parsed?[parsed]:[]};
+}
+async function stopProjectProcess(pid){
+  if(!Number.isSafeInteger(pid)||pid<1||pid===process.pid)throw Error('Invalid or protected process ID');
+  const script=[
+    "$ErrorActionPreference='Stop'",
+    "$rootPid=[int]$env:TUNNEL_DASHBOARD_ROOT_PID;$target=[int]$env.TUNNEL_DASHBOARD_TARGET_PID;$selfPid=$PID",
+    "$all=@(Get-CimInstance Win32_Process)",
+    "$queue=[System.Collections.Generic.Queue[int]]::new();$seen=[System.Collections.Generic.HashSet[int]]::new()",
+    "$queue.Enqueue($rootPid);[void]$seen.Add($rootPid)",
+    "while($queue.Count -gt 0){$parent=$queue.Dequeue();foreach($p in $all){$id=[int]$p.ProcessId;if([int]$p.ParentProcessId -eq $parent -and $seen.Add($id)){$queue.Enqueue($id)}}}",
+    "if(!$seen.Contains($target) -or $target -eq $rootPid -or $target -eq $selfPid){throw 'Process is not a child of this Dashboard instance; refusing to stop it.'}",
+    "$queue2=[System.Collections.Generic.Queue[int]]::new();$ids=[System.Collections.Generic.List[int]]::new();$queue2.Enqueue($target)",
+    "while($queue2.Count -gt 0){$parent=$queue2.Dequeue();$ids.Add($parent);foreach($p in $all){if([int]$p.ParentProcessId -eq $parent){$queue2.Enqueue([int]$p.ProcessId)}}}",
+    "$stopped=@()",
+    "for($i=$ids.Count-1;$i -ge 0;$i--){$id=$ids[$i];$expected=$all|Where-Object {[int]$_.ProcessId -eq $id}|Select-Object -First 1;$current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$id) -ErrorAction SilentlyContinue;if($current -and $expected -and $current.Name -eq $expected.Name -and [int]$current.ParentProcessId -eq [int]$expected.ParentProcessId -and [string]$current.CreationDate -eq [string]$expected.CreationDate){Stop-Process -Id $id -Force -ErrorAction Stop;$stopped+= $id}}",
+    "[pscustomobject]@{stopped=$stopped}|ConvertTo-Json -Compress"
+  ].join(String.fromCharCode(10));
+  const output=execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{
+    encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe'],
+    env:{...process.env,TUNNEL_DASHBOARD_ROOT:ROOT,TUNNEL_DASHBOARD_ROOT_PID:String(process.pid),TUNNEL_DASHBOARD_TARGET_PID:String(pid)}
+  }).trim();
+  return JSON.parse(output||'{}');
+}
+async function stopAllProjectProcesses(){
+  const script=[
+    "$ErrorActionPreference='Stop'","$rootPid=[int]$env:TUNNEL_DASHBOARD_ROOT_PID;$selfPid=$PID",
+    "$all=@(Get-CimInstance Win32_Process)","$queue=[System.Collections.Generic.Queue[int]]::new();$seen=[System.Collections.Generic.HashSet[int]]::new()","$queue.Enqueue($rootPid);[void]$seen.Add($rootPid)",
+    "while($queue.Count -gt 0){$parent=$queue.Dequeue();foreach($p in $all){$id=[int]$p.ProcessId;if([int]$p.ParentProcessId -eq $parent -and $seen.Add($id)){$queue.Enqueue($id)}}}",
+    "$ids=@($all|Where-Object {$seen.Contains([int]$_.ProcessId) -and [int]$_.ProcessId -ne $rootPid -and [int]$_.ProcessId -ne $selfPid}|Sort-Object CreationDate)",
+    "$stopped=@();for($i=$ids.Count-1;$i -ge 0;$i--){$expected=$ids[$i];$id=[int]$expected.ProcessId;$current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$id) -ErrorAction SilentlyContinue;if($current -and $current.Name -eq $expected.Name -and [int]$current.ParentProcessId -eq [int]$expected.ParentProcessId -and [string]$current.CreationDate -eq [string]$expected.CreationDate){Stop-Process -Id $id -Force -ErrorAction Stop;$stopped+= $id}}",
+    "[pscustomobject]@{stopped=$stopped}|ConvertTo-Json -Compress"
+  ].join(String.fromCharCode(10));
+  const output=execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,TUNNEL_DASHBOARD_ROOT:ROOT,TUNNEL_DASHBOARD_ROOT_PID:String(process.pid)}}).trim();
+  return JSON.parse(output||'{}');
+}
 const app=http.createServer(async(req,res)=>{
   if(String(req.url||'').startsWith('/api/')){
     const started=Date.now(),requestId=randomUUID(),socketAddress=String(req.socket?.remoteAddress||'unknown');
@@ -665,9 +716,43 @@ const app=http.createServer(async(req,res)=>{
     });
   }
   if(!allowed(req))return send(res,403,{error:'Local access only'});
+  if(req.method==='GET'&&req.url==='/healthz')return send(res,200,{ok:true,service:'tunnel-dashboard',version:DASHBOARD_VERSION,pid:process.pid});
   if(req.method==='GET'&&['/','/ui','/ui/'].includes(req.url))return send(res,200,await fs.readFile(path.join(ROOT,'index.html'),'utf8'),'text/html; charset=utf-8');
   try{
+    if(req.method==='GET'&&req.url==='/api/processes')return send(res,200,await projectProcesses());
+    if(req.method==='POST'&&req.url==='/api/processes/stop-all'){
+      if(actionBusy)throw Error('A Dashboard action is already in progress.');
+      actionBusy=true;
+      try{
+        autoReconnectEnabled=false;cancelReconnect();lastTunnelError='';
+        await saveReconnectPreference();
+        const instances=await multiTunnel.list();
+        for(const item of instances)if(!item.legacy)await multiTunnel.pauseReconnect(item.id);
+        // Disable and drain every managed Tunnel start before stopping any process.
+        const stopResults=[];
+        for(const item of instances){
+          try{
+            if(item.legacy){const stopped=await stopTunnel();stopResults.push({id:item.id,stopped});}
+            else stopResults.push({id:item.id,...await multiTunnel.stop(item.id)});
+          }catch(error){stopResults.push({id:item.id,stopped:false,error:String(error?.message||error)});}
+        }
+        const result=await stopAllProjectProcesses();
+        const failed=stopResults.filter(item=>item.stopped===false||item.error);
+        await logEvent(failed.length?'error':'warning',failed.length?'Stop All completed with Tunnel stop errors':'Stopped all Dashboard Tunnel instances and child processes; Auto Reconnect disabled',{kind:'process-manager',stopped:result.stopped||[],tunnels:stopResults});
+        return send(res,failed.length?207:200,{ok:failed.length===0,autoReconnectEnabled:false,...result,tunnels:stopResults});
+      }finally{actionBusy=false;}
+    }
+    const processStop=req.url.match(/^\/api\/processes\/(\d+)\/stop$/);
+    if(req.method==='POST'&&processStop){const result=await stopProjectProcess(Number(processStop[1]));await logEvent('warning','Stopped project process tree',{kind:'process-manager',pid:Number(processStop[1]),stopped:result.stopped||[]});return send(res,200,{ok:true,...result});}
     if(req.method==='GET'&&req.url==='/api/status')return send(res,200,await status());
+    if(req.method==='GET'&&req.url==='/api/tunnels')return send(res,200,{items:await multiTunnel.list()});
+    if(req.method==='POST'&&req.url==='/api/tunnels'){const b=await readBody(req);return send(res,201,{ok:true,item:await multiTunnel.create(b)});}
+    const multiAction=req.url.match(/^\/api\/tunnels\/([0-9a-f-]{36})\/(start|stop)$/i);
+    if(req.method==='POST'&&multiAction){const [,id,action]=multiAction;if(action==='start'){if(actionBusy)throw Error('A Dashboard action is already in progress.');await ensureSerenaInstalled();await ensureTunnelClientInstalled();return send(res,200,await multiTunnel.start(id));}return send(res,200,await multiTunnel.stop(id));}
+    const multiDelete=req.url.match(/^\/api\/tunnels\/([0-9a-f-]{36})$/i);
+    if(req.method==='DELETE'&&multiDelete)return send(res,200,await multiTunnel.remove(multiDelete[1]));
+    const multiUpdate=req.url.match(/^\/api\/tunnels\/([0-9a-f-]{36})$/i);
+    if(req.method==='PATCH'&&multiUpdate){const b=await readBody(req);return send(res,200,{ok:true,item:await multiTunnel.update(multiUpdate[1],b)});}
     if(req.method==='POST'&&req.url==='/api/uv/install'){if(serenaInstallPromise)throw Error('Serena installation is already running');const result=await installUv();return send(res,200,{ok:true,uv:result});}
     if(req.method==='POST'&&req.url==='/api/serena/install'){if(serenaInstallPromise)throw Error('Serena installation is already running');const result=await installSerena({upgrade:true});return send(res,200,{ok:true,serena:result});}
     if(req.method==='POST'&&req.url==='/api/serena/project'){const b=await readBody(req);const project=await saveSerenaProject(b.project);await logEvent('success','Serena workspace set to '+project);return send(res,200,{ok:true,serena:await serenaStatus()});}
@@ -716,7 +801,7 @@ const app=http.createServer(async(req,res)=>{
     return send(res,500,{error:safe});
   }
 });
-app.listen(PORT,HOST,async()=>{await fs.mkdir(STORE,{recursive:true}).catch(()=>{});watchLiveLogFiles();try{const saved=JSON.parse(await fs.readFile(STARTUP_STATE_FILE,'utf8'));startupId=String(saved.startupId||'');startupStage=String(saved.stage||'idle');startupDetail=String(saved.detail||'');}catch{}await loadReconnectPreference();try{watch(STORE,(_event,file)=>{const name=String(file||'');if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage')})}catch{}if(autoReconnectEnabled&&!await isTunnelFullyReady())scheduleReconnect('Dashboard startup detected Tunnel or MCP Bridge/Serena not ready');void logEvent('info','Dashboard process started',{pid:process.pid,parentPid:process.ppid,executable:process.execPath,args:process.argv.slice(1),cwd:process.cwd(),autoReconnectEnabled});console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT)});
+app.listen(PORT,HOST,async()=>{await fs.mkdir(STORE,{recursive:true}).catch(()=>{});watchLiveLogFiles();const multiTunnelMonitor=setInterval(()=>{void multiTunnel.monitor().catch(error=>logEvent('warning','Multi-Tunnel monitor skipped: '+String(error?.message||error).slice(0,160)));},10000);multiTunnelMonitor.unref?.();try{const saved=JSON.parse(await fs.readFile(STARTUP_STATE_FILE,'utf8'));startupId=String(saved.startupId||'');startupStage=String(saved.stage||'idle');startupDetail=String(saved.detail||'');}catch{}await loadReconnectPreference();try{watch(STORE,(_event,file)=>{const name=String(file||'');if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage')})}catch{}if(autoReconnectEnabled&&!await isTunnelFullyReady())scheduleReconnect('Dashboard startup detected Tunnel or MCP Bridge/Serena not ready');void logEvent('info','Dashboard process started',{pid:process.pid,parentPid:process.ppid,executable:process.execPath,args:process.argv.slice(1),cwd:process.cwd(),autoReconnectEnabled});console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT)});
 
 
 

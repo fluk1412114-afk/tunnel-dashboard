@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node index.mjs",
-    "test": "node smoke-test.mjs"
+    "test": "node smoke-test.mjs && node --test edge-browser.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

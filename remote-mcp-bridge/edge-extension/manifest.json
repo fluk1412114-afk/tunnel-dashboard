@@ -1,0 +1,27 @@
+﻿{
+    "manifest_version":  3,
+    "name":  "Tunnel Dashboard Edge Control",
+    "version":  "1.0.0",
+    "description":  "Local, paired browser control for Tunnel Dashboard MCP.",
+    "permissions":  [
+                        "tabs",
+                        "scripting",
+                        "storage",
+                        "alarms",
+                        "activeTab"
+                    ],
+    "background":  {
+                       "service_worker":  "service-worker.js"
+                   },
+    "action":  {
+                   "default_popup":  "popup.html",
+                   "default_title":  "Tunnel Dashboard Browser Control"
+               },
+    "host_permissions":  [
+                             "http://127.0.0.1:38471/*"
+                         ],
+    "optional_host_permissions":  [
+                                      "http://*/*",
+                                      "https://*/*"
+                                  ]
+}

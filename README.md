@@ -2,10 +2,22 @@
 
 A local-only Windows control center for OpenAI Tunnel, Remote MCP Bridge, and Serena. The Dashboard and Bridge are maintained as one project: the Bridge source and runtime dependencies live inside this repository.
 
+## Windows Desktop App
+
+The Tauri 2 Desktop app wraps the existing Dashboard UI and starts the bundled Node.js backend when needed. It reuses the existing per-user Tunnel, Bridge, Serena, credential, usage, and log data; it does not create a separate data store.
+
+Build the Windows NSIS/MSI installers from a Windows development machine with Node.js/npm, Rust/Cargo, and the Windows C++ build tools:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-Desktop.ps1
+```
+
+The target PC does not need Node.js because the Node.js 22 LTS runtime and Bridge dependencies are bundled. The desktop app uses a single-instance guard and refuses to start a duplicate backend if port 3211 belongs to an unknown or incompatible process. See [Desktop architecture](docs/DESKTOP-ARCHITECTURE.md).
+
 ## Guides
 
 - [คู่มือติดตั้งและใช้งานภาษาไทย](docs/MULTI-TUNNEL-USER-GUIDE.md)
-- [Multi-Tunnel architecture and delivery plan](docs/MULTI-TUNNEL-ARCHITECTURE.md) — design document; Multi-Tunnel is not implemented yet.
+- [Multi-Tunnel architecture and delivery plan](docs/MULTI-TUNNEL-ARCHITECTURE.md) — implementation status, isolation rules, and remaining verification.
 
 ## First-time setup on another Windows PC
 
@@ -19,6 +31,14 @@ A local-only Windows control center for OpenAI Tunnel, Remote MCP Bridge, and Se
 Keep the extracted application folder in a stable location. Each Windows PC stores its API Key locally using Windows DPAPI and must be configured with its own Tunnel ID and API Key. Do not copy a configured credential file or Tunnel profile from another PC.
 
 For developers running directly from a source checkout, Node.js 22 LTS (or newer supported Node.js 22 release) and npm are still required; `Start-Dashboard.bat` can use the system installation as a fallback.
+
+## Updating an existing installation
+
+- Keep the application folder at the same stable path. Close the Dashboard before replacing application files; if a Tunnel session is active, stop it intentionally from the Dashboard first.
+- Extract the new release ZIP to a temporary folder, verify the required runtime, server, launcher, scripts, and Bridge dependency files, then copy the new application files over the existing application folder.
+- Do not delete or replace `%APPDATA%\\TunnelDashboard`, `%APPDATA%\\tunnel-client`, or `%LOCALAPPDATA%\\TunnelDashboard`. These folders hold machine-specific credentials, profiles, Multi-Tunnel registry, Serena workspace settings, logs, and usage data.
+- `Start-Dashboard.bat` validates the Bridge dependency tree with `npm ls` and runs `npm ci` only when dependencies are incomplete or invalid.
+- If the application folder is moved, reinstall the Auto Startup scheduled task so it points to the new path.
 
 ## Security and local storage
 

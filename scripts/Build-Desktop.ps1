@@ -45,6 +45,7 @@ $portableStage = $stagingLine.Substring('PORTABLE_STAGING='.Length)
 foreach ($required in @(
     'runtime/node.exe',
     'server.mjs',
+    'index.html',
     'package.json',
     'multi-tunnel.mjs',
     'remote-mcp-bridge/index.mjs',
@@ -59,6 +60,7 @@ New-Item -ItemType Directory -Force -Path $ResourceRoot | Out-Null
 $tempResource = Join-Path $ResourceRoot "backend-stage-$Stamp"
 New-Item -ItemType Directory -Force -Path $tempResource | Out-Null
 Copy-Item -LiteralPath (Join-Path $portableStage 'server.mjs') -Destination $tempResource
+Copy-Item -LiteralPath (Join-Path $portableStage 'index.html') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'package.json') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'multi-tunnel.mjs') -Destination $tempResource
 $runtimeResource = Join-Path $tempResource 'runtime'
@@ -87,8 +89,16 @@ try {
 Write-Host 'Installing locked Desktop frontend dependencies...'
 Push-Location $DesktopRoot
 try {
-    & $npm ci --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) { throw "Desktop npm ci failed with exit code $LASTEXITCODE." }
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        # npm may write non-fatal warnings to stderr; validate its exit code explicitly.
+        $ErrorActionPreference = 'Continue'
+        & $npm ci --no-audit --no-fund
+        $npmCiExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($npmCiExit -ne 0) { throw "Desktop npm ci failed with exit code $npmCiExit." }
     & $npm run tauri -- icon td-icon.svg --output src-tauri/icons
     if ($LASTEXITCODE -ne 0) { throw "Desktop icon generation failed with exit code $LASTEXITCODE." }
     & $npm run build

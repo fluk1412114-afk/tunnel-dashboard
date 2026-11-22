@@ -437,6 +437,7 @@ async function logEvent(level,message,details=null){
   currentActivity={state,message:String(message),at:new Date().toISOString()};
   try{await fs.mkdir(STORE,{recursive:true});await fs.appendFile(EVENT_FILE,JSON.stringify({at:currentActivity.at,level,message,status:state,...(details?{details}:{})})+String.fromCharCode(10),'utf8');}catch{}
   pushUpdate('logs');
+  pushUpdate('status');
 }
 async function readTailText(file,maxBytes){
   let handle;
@@ -789,6 +790,11 @@ const app=http.createServer(async(req,res)=>{
       actionBusy=true;
       try{autoReconnectEnabled=false;cancelReconnect();lastTunnelError='';await saveReconnectPreference();await logEvent('warning','Stop Tunnel requested เธขเธ— Auto Reconnect disabled');const result=await stopTunnel();await logEvent(result?'success':'error',result?'Tunnel stopped':'Tunnel stop failed');return send(res,200,{ok:result,autoReconnectEnabled:false});}finally{actionBusy=false;}
     }
+    if(req.method==='POST'&&req.url==='/api/shutdown'){
+      send(res,200,{ok:true,message:'Dashboard shutting down'});
+      setTimeout(()=>process.exit(0),200);
+      return;
+    }
     if(req.method==='POST'&&req.url==='/api/restart'){
       if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
@@ -801,7 +807,46 @@ const app=http.createServer(async(req,res)=>{
     return send(res,500,{error:safe});
   }
 });
-app.listen(PORT,HOST,async()=>{await fs.mkdir(STORE,{recursive:true}).catch(()=>{});watchLiveLogFiles();const multiTunnelMonitor=setInterval(()=>{void multiTunnel.monitor().catch(error=>logEvent('warning','Multi-Tunnel monitor skipped: '+String(error?.message||error).slice(0,160)));},10000);multiTunnelMonitor.unref?.();try{const saved=JSON.parse(await fs.readFile(STARTUP_STATE_FILE,'utf8'));startupId=String(saved.startupId||'');startupStage=String(saved.stage||'idle');startupDetail=String(saved.detail||'');}catch{}await loadReconnectPreference();try{watch(STORE,(_event,file)=>{const name=String(file||'');if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage')})}catch{}if(autoReconnectEnabled&&!await isTunnelFullyReady())scheduleReconnect('Dashboard startup detected Tunnel or MCP Bridge/Serena not ready');void logEvent('info','Dashboard process started',{pid:process.pid,parentPid:process.ppid,executable:process.execPath,args:process.argv.slice(1),cwd:process.cwd(),autoReconnectEnabled});console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT)});
+app.listen(PORT,HOST,async()=>{
+  await fs.mkdir(STORE,{recursive:true}).catch(()=>{});
+  watchLiveLogFiles();
+  const multiTunnelMonitor=setInterval(()=>{void multiTunnel.monitor().catch(error=>logEvent('warning','Multi-Tunnel monitor skipped: '+String(error?.message||error).slice(0,160)));},10000);
+  multiTunnelMonitor.unref?.();
+  try{
+    const saved=JSON.parse(await fs.readFile(STARTUP_STATE_FILE,'utf8'));
+    startupId=String(saved.startupId||'');
+    startupStage=String(saved.stage||'idle');
+    startupDetail=String(saved.detail||'');
+  }catch{}
+  await loadReconnectPreference();
+  try{
+    watch(STORE,(_event,file)=>{
+      const name=String(file||'');
+      if(name==='usage.jsonl'||name==='session-usage.json')pushUpdate('usage');
+      else if(name==='bridge-status.json'||name==='startup-state.json')pushUpdate('status');
+    });
+  }catch{}
+  void logEvent('info','Dashboard process started',{pid:process.pid,parentPid:process.ppid,executable:process.execPath,args:process.argv.slice(1),cwd:process.cwd(),autoReconnectEnabled});
+  if(await probe(TUNNEL_PORT,'/readyz',5000)){
+    await setStartupStage('serena-wait','Tunnel is already connected; waiting for existing Bridge and Serena session');
+    try{
+      const bridge=await waitForBridgeReady(90000);
+      reconnectAttempt=0;
+      healthFailureCount=0;
+      lastTunnelError='';
+      await setStartupStage('ready','Ready: '+bridge.toolsCount+' MCP tools from Serena');
+      await logEvent('success','Existing Tunnel session recovered without restarting Tunnel Client: '+bridge.toolsCount+' MCP tools',{kind:'mcp-readiness',tools:bridge.toolsCount,bridgePid:bridge.bridgePid,upstreams:bridge.upstreams});
+    }catch(error){
+      await setStartupStage('degraded','Tunnel is connected, but Bridge/Serena is still unavailable: '+String(error?.message||error));
+      await logEvent('warning','Tunnel session preserved; Bridge/Serena readiness is still pending: '+String(error?.message||error).slice(0,180));
+    }
+  }else if(autoReconnectEnabled){
+    scheduleReconnect('Dashboard startup detected that Tunnel Client is not listening');
+  }else{
+    await setStartupStage('idle','Dashboard is ready; Tunnel is stopped');
+  }
+  console.log('Tunnel Dashboard ready at http://'+HOST+':'+PORT);
+});
 
 
 

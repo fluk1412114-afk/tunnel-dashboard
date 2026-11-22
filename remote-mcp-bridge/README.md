@@ -11,7 +11,7 @@ The Bridge registers:
 
 Load the unpacked extension from `edge-extension` at `edge://extensions`, then pair it using the token returned by `browser_pairing_info`. Full setup and limitations are in `edge-extension/README.md`.
 
-The Bridge listens only on `127.0.0.1:38471`. Requests require the paired extension origin and a persistent random token stored under the user's TunnelDashboard application data directory. The extension uses Edge's tabs, scripting, and captureVisibleTab APIs. Arbitrary JavaScript is not accepted from MCP.
+The Bridge listens only on `127.0.0.1:38471`. Requests require the paired extension origin and a persistent random token stored under the user's TunnelDashboard application data directory. The extension uses Edge's tabs, scripting, and captureVisibleTab APIs. Arbitrary JavaScript is not accepted from MCP. Browser typing refuses password, OTP/MFA, CAPTCHA, and verification-code fields. Browser clicks on actions that appear to publish, message, share, follow, purchase, pay, or change account settings require `confirmed: true` after explicit user approval.
 
 ## Native tools
 

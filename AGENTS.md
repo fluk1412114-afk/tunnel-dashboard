@@ -24,11 +24,27 @@ Take the first option that fully works:
 - Bug fix: before you edit, grep every caller of the function you touch, then fix the root cause once in the shared code.
 - Code you move or merge keeps its error handling and validation.
 - Between options of equal size, take the one that is correct on edge cases.
-- Lazy code without its check is unfinished: new non-trivial logic (a branch, a loop, a parser, money or security, or a whole new script or app) leaves one small test or an assert-based self-check. Trivial changes need none.
+- Lazy code without its check is unfinished: new non-trivial logic (a branch, a loop, a parser, money or security, or a whole new script or app) leaves one small test or an assert-based self-check.
 - A shortcut with a known limit gets a code comment in this form: `shortcut: <the limit>, <when to upgrade>`.
 
 Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the calibration real hardware needs, anything the user asked for.
 
 (Yes, this file also applies to agents working on the ponytail repo itself. Especially to them.)
 
-\n
+## Tunnel Dashboard — Persistent Project Principles
+
+### Shared Web and Windows Desktop UI
+- The web Dashboard UI is the single source of truth for the user interface.
+- The Windows Desktop App (Tauri 2) must reuse the same Dashboard UI rather than maintaining a separate or duplicated desktop UI.
+- UI changes made to the shared HTML, CSS, or JavaScript should appear in both the Web Dashboard and Windows Desktop App through the existing shared runtime/build arrangement.
+- Preserve this live-synced workflow because it makes UI modification, maintenance, and iteration straightforward.
+- Do not introduce a second UI implementation or fork the desktop presentation without a clear technical need.
+- If an architectural change could break shared-UI behavior, explain the impact and obtain approval before proceeding.
+- Target outcome: implement the UI once and have it work in both Web Dashboard and Windows Desktop App.
+
+### Project Change and Safety Expectations
+- Prefer the smallest complete change and follow the existing project architecture and conventions.
+- Inspect existing files and behavior before editing; preserve existing functionality, IDs, event handlers, integrations, and user data unless the task explicitly requires changing them.
+- Avoid touching credentials, secrets, DPAPI-protected data, or per-user runtime data when a UI-only change is sufficient.
+- Validate relevant JavaScript syntax, focused tests, and the served Dashboard response after changes where applicable.
+- Report what was changed, what was actually tested, and what was not checked. Never claim visual inspection or a test that was not performed.

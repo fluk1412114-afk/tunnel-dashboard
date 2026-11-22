@@ -114,7 +114,6 @@ The grouping is derived from existing Bridge usage records. No new network probe
 - These are Bridge-side durations, not full remote/tunnel round-trip. The first-call cost is the initial CDP connection setup and is intentionally paid once per Bridge process/session.
 - Disconnect recovery was reviewed in code (`browser.on('disconnected')` clears the cache; next `getCdpBrowser()` rediscovers and reconnects) but was not force-tested because that would interrupt the user's active Edge session.
 - Backup: `_maintenance/backup-browser-status-cache-20261120-233657/index.mjs`.
-- The Meta skill's collaboration guide was consulted: Meta AI operates on its website and cannot inspect or edit local files, so the local source change and runtime verification were correctly performed through Remote. No Meta AI website content was submitted or changed.
 
 ## Next optimization candidates
 

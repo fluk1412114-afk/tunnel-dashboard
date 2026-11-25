@@ -50,6 +50,24 @@ Claude's custom connector is cloud-hosted, so it cannot reach `127.0.0.1`. Publi
 
 Never publish the token in a URL, source control, or logs. Keep the reverse tunnel private to the intended hostname and rotate the token if it is exposed. The Bridge itself does not automatically create a public hostname or OAuth authorization server.
 
+## Skills Engine
+
+The Bridge discovers reusable `SKILL.md` guides without copying or modifying them. Search roots are checked in priority order:
+
+1. `<project>/.agents/skills/<skill-name>/SKILL.md`
+2. `<project>/skills/<skill-name>/SKILL.md`
+3. `<remote-mcp-bridge>/skills/<skill-name>/SKILL.md`
+4. `%APPDATA%\\TunnelDashboard\\skills\\<skill-name>\\SKILL.md`
+
+The Bridge exposes four read-only MCP tools:
+
+- `skills_list` — list available Skills and short descriptions.
+- `skills_search` — find Skills by name, description, or instruction text.
+- `skills_get` — load one Skill's instructions when needed.
+- `skills_reload` — clear the in-memory metadata cache and rescan roots.
+
+Discovery is lazy and lightweight: only direct child Skill folders are scanned, `node_modules` and hidden folders are skipped, metadata is cached by file modification time/size, and Skill files are limited to 128 KiB. Skills are read-only; the Bridge does not execute instructions or modify installed Skills. Existing project Skills remain in place.
+
 ## Native tools
 
 - `system_info`
@@ -75,3 +93,8 @@ The smoke test covers STDIO Bridge startup, Ghost Browser tool registration, Cla
 ## Lifecycle
 
 The Bridge uses a per-user Windows named pipe to let a newer instance ask the previous instance to drain active tool calls and exit. When MCP stdio closes, the Bridge closes its Ghost Browser context and Serena upstream so an orphaned process does not remain.
+## Task Runtime and Elicitation
+
+The bridge includes a lightweight persistent task registry stored at `%APPDATA%\\TunnelDashboard\\tasks.json` (or `TUNNEL_DASHBOARD_DATA_DIR`). Tools: `task_create`, `task_list`, `task_get`, `task_update`, and `task_cancel`. Task states are `queued`, `running`, `completed`, `failed`, and `cancelled`, with validated transitions and a bounded history. This registry tracks task lifecycle; it does not execute arbitrary jobs or terminate external processes.
+
+`request_user_input` uses the MCP SDK's modern multi-round-trip `input_required` / embedded Elicitation API. The connected MCP client must support that protocol flow; older clients may list the tool but cannot complete the interactive prompt.

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { McpServer } from '@modelcontextprotocol/server';
+import { McpServer, inputRequired, acceptedContent } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import net from 'node:net';
 import * as z from 'zod/v4';
@@ -12,6 +12,8 @@ import { appendRotatingJsonl } from './activity-log.mjs';
 import { registerEdgeBrowserTools } from './edge-browser.mjs';
 import { registerUpstreamTools, closeUpstreams, getUpstreamStatuses } from './upstreams.mjs';
 import { startClaudeHttpGateway } from './claude-http.mjs';
+import { registerSkillsTools } from './skills.mjs';
+import { registerTaskTools } from './tasks.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -322,6 +324,8 @@ async function startHandoverServer() {
 }
 
 await registerUpstreamTools(server);
+registerSkillsTools(server, { project: PROJECT, bridge: path.dirname(fileURLToPath(import.meta.url)), dataRoot: DATA_ROOT, schema: z });
+registerTaskTools(server, { dataRoot: DATA_ROOT, schema: z, inputRequired, acceptedContent });
 server.registerTool('work_trace', {
   description: 'Record an explicit, user-safe task trace. Start one task, update its concise progress summary, and end it. Records stated goals and summaries, never hidden model reasoning.',
   inputSchema: z.object({ action: z.enum(['start', 'update', 'end']), goal: z.string().max(1000).optional(), summary: z.string().max(2000).optional(), rationale: z.string().max(1500).optional() })
@@ -386,7 +390,3 @@ if (startupStatusFile && startupId) {
   await fs.rename(temporary, startupStatusFile);
   process.stderr.write('[remote] Dashboard readiness marker written: ' + (ready ? toolsCount + ' tools ready' : 'Serena not ready') + '.\\n');
 }
-
-
-
-

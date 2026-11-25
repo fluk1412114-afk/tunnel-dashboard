@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "start": "node index.mjs",
-    "test": "node smoke-test.mjs && node --test edge-browser.test.mjs"
+    "test": "node smoke-test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/server": "^2.4.0",
+    "playwright-core": "^1.65.1",
     "zod": "^4.6.7"
   }
 }

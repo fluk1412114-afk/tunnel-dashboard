@@ -5,6 +5,6 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test multi-tunnel.test.mjs live-reasoning.test.mjs ai-settings.test.mjs"
+    "test": "node --test multi-tunnel.test.mjs live-reasoning.test.mjs ai-settings.test.mjs ai-collaboration.test.mjs"
   }
 }

@@ -1,31 +1,68 @@
 # Remote MCP Bridge - TD internal component
 
-Local stdio MCP server for Windows. The Bridge exposes Windows tools and proxies Serena over stdio. Browser automation uses the paired Microsoft Edge Extension over a loopback-only HTTP channel; it does not use CDP, remote debugging, Playwright, or a remote browser profile.
+Local stdio MCP server for Windows. The Bridge exposes Windows tools and proxies Serena over stdio.
 
-## Browser control (Microsoft Edge)
+## Ghost Browser (default)
 
-The Bridge registers:
-- `browser_pairing_info`, `browser_status`
-- `browser_list_tabs`, `browser_get_page`, `browser_get_elements`
-- `browser_navigate`, `browser_click`, `browser_type`, `browser_screenshot` (legacy aliases: `browser_tabs`, `browser_fill`)
+Browser automation uses Playwright Core with the installed Microsoft Edge browser in headless mode. It launches a dedicated persistent profile under `%APPDATA%\\TunnelDashboard\\ghost-browser-profile` and never attaches to, lists, navigates, or clicks tabs in the user's personal Edge profile. No Edge extension pairing, CDP endpoint, remote-debugging port, or visible browser window is used in the default mode.
 
-Load the unpacked extension from `edge-extension` at `edge://extensions`, then pair it using the token returned by `browser_pairing_info`. Full setup and limitations are in `edge-extension/README.md`.
+The Bridge registers `browser_pairing_info`, `browser_status`, `browser_list_tabs`, `browser_get_page`, `browser_get_elements`, `browser_navigate`, `browser_click`, `browser_type`, and `browser_screenshot` (plus compatibility aliases `browser_tabs` and `browser_fill`). These tools operate only inside Ghost Browser. Password, OTP/MFA, CAPTCHA, and verification fields are blocked. Publishing, messaging, purchasing, following, payment, and account-changing clicks require `confirmed: true` after explicit user approval.
 
-The Bridge listens only on `127.0.0.1:38471`. Requests require the paired extension origin and a persistent random token stored under the user's TunnelDashboard application data directory. The extension uses Edge's tabs, scripting, and captureVisibleTab APIs. Arbitrary JavaScript is not accepted from MCP. Browser typing refuses password, OTP/MFA, CAPTCHA, and verification-code fields. Browser clicks on actions that appear to publish, message, share, follow, purchase, pay, or change account settings require `confirmed: true` after explicit user approval.
+Ghost Browser stores its own cookies and site sessions separately from personal Edge. Sign-in may require a dedicated visible setup workflow in a future update; do not copy the personal Edge profile into Ghost Browser.
+
+## Desktop interaction safety
+
+`desktop_screenshot` remains available as a read-only capture. Desktop interaction tools (`desktop_click`, `desktop_scroll`, `desktop_type_text`, `desktop_keypress`) are disabled by default because they can manipulate whichever app currently has focus. They are registered only when `TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL=1` is explicitly set.
+## Claude support (shared Bridge)
+
+Tunnel Dashboard starts the shared MCP Bridge automatically when the Dashboard backend starts, even if no Tunnel Client session is running. The same Bridge owns the local Claude HTTP endpoint; when a Tunnel Client session starts, the existing Bridge hands over to the Tunnel-managed Bridge, and when all Tunnel sessions stop the Dashboard supervisor starts the standalone Bridge again. This avoids starting a second Edge/Serena process for Claude.
+
+The Bridge keeps its existing STDIO MCP transport for ChatGPT and other local MCP clients, and also starts an authenticated Streamable HTTP endpoint for Claude Connector:
+
+- Local endpoint: `http://127.0.0.1:38472/mcp`
+- Health check: `http://127.0.0.1:38472/health`
+- Bind address is loopback-only by default. Configure `TUNNEL_DASHBOARD_CLAUDE_HTTP_HOST` only when you intentionally need a different interface.
+- The endpoint requires `Authorization: Bearer <token>`. The token is generated once and stored at `%APPDATA%\TunnelDashboard\claude-connector-token.txt`; alternatively set `TUNNEL_DASHBOARD_CLAUDE_TOKEN` before startup.
+- Set `TUNNEL_DASHBOARD_CLAUDE_HTTP=0` to disable the HTTP endpoint, or `TUNNEL_DASHBOARD_CLAUDE_HTTP_PORT` to change its port.
+
+### Claude Desktop (local STDIO)
+
+Use the STDIO proxy so Claude Desktop shares the already-running Tunnel Dashboard Bridge instead of starting a second Bridge/Serena/Edge instance. Add this to `%APPDATA%\Claude\claude_desktop_config.json` and adjust the path if the project is installed elsewhere:
+
+```json
+{
+  "mcpServers": {
+    "tunnel-dashboard": {
+      "command": "node",
+      "args": ["D:\\WATIT\\Downloads\\tunnel-dashboard-main\\remote-mcp-bridge\\claude-stdio-proxy.mjs"]
+    }
+  }
+}
+```
+
+Tunnel Dashboard must be running before Claude Desktop connects. The proxy reads the same local token file and forwards MCP calls to the active Bridge over loopback HTTP.
+
+### Claude Connector (remote HTTP)
+
+Claude's custom connector is cloud-hosted, so it cannot reach `127.0.0.1`. Publish the local endpoint through a trusted HTTPS reverse tunnel or HTTPS reverse proxy on port 443, routing to `http://127.0.0.1:38472`. Then in Claude, add a Custom Web connector with the public URL ending in `/mcp`, choose **No sign in**, and add a request header:
+
+`Authorization: Bearer <contents of %APPDATA%\TunnelDashboard\claude-connector-token.txt>`
+
+Never publish the token in a URL, source control, or logs. Keep the reverse tunnel private to the intended hostname and rotate the token if it is exposed. The Bridge itself does not automatically create a public hostname or OAuth authorization server.
 
 ## Native tools
 
 - `system_info`
 - `list_directory`, `read_file`, `write_file`, `create_directory`
 - `run_powershell`, `run_powershell_batch`
-- `desktop_screenshot`, `desktop_click`, `desktop_scroll`, `desktop_type_text`, `desktop_keypress`
+- `desktop_screenshot` (read-only by default)
 - `work_trace`
 
 Filesystem tools are restricted to the project and approved user folders. PowerShell runs as the signed-in user, not elevated. Review commands before execution.
 
 ## Serena upstream
 
-At startup, the Bridge starts Serena as a local child-process MCP server over stdio and exposes its tools with the `serena__` prefix. The Bridge remains the MCP host and tool aggregator. If Serena is unavailable, native Bridge and Edge tools can still be registered.
+At startup, the Bridge starts Serena as a local child-process MCP server over stdio and exposes its tools with the `serena__` prefix. The Bridge remains the MCP host and tool aggregator. If Serena is unavailable, native Bridge and Ghost Browser tools can still be registered.
 
 ## Test
 
@@ -33,8 +70,8 @@ At startup, the Bridge starts Serena as a local child-process MCP server over st
 npm test
 ```
 
-The smoke test checks MCP handshake/tool discovery, task tracing, system information, file read/write, path guard, PowerShell, and desktop screenshot. It also verifies that Edge pairing tools are registered. A live Edge round-trip requires loading and pairing the extension.
+The smoke test covers STDIO Bridge startup, Ghost Browser tool registration, Claude HTTP authentication and MCP tool calls, and the Claude Desktop STDIO proxy.
 
 ## Lifecycle
 
-The Bridge uses a per-user Windows named pipe to let a newer instance ask the previous instance to drain active tool calls and exit. When MCP stdio closes, the Bridge closes its local Edge listener and Serena upstream so an orphaned process does not remain.
+The Bridge uses a per-user Windows named pipe to let a newer instance ask the previous instance to drain active tool calls and exit. When MCP stdio closes, the Bridge closes its Ghost Browser context and Serena upstream so an orphaned process does not remain.

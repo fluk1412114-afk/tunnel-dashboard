@@ -48,6 +48,8 @@ foreach ($required in @(
     'index.html',
     'package.json',
     'multi-tunnel.mjs',
+    'claude-bridge-supervisor.mjs',
+    'ai-collaboration.mjs',
     'remote-mcp-bridge/index.mjs',
     'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json'
 )) {
@@ -63,6 +65,7 @@ Copy-Item -LiteralPath (Join-Path $portableStage 'server.mjs') -Destination $tem
 Copy-Item -LiteralPath (Join-Path $portableStage 'index.html') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'package.json') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'multi-tunnel.mjs') -Destination $tempResource
+Copy-Item -LiteralPath (Join-Path $portableStage 'claude-bridge-supervisor.mjs') -Destination $tempResource
 $runtimeResource = Join-Path $tempResource 'runtime'
 $bridgeResource = Join-Path $tempResource 'remote-mcp-bridge'
 New-Item -ItemType Directory -Force -Path $runtimeResource,$bridgeResource | Out-Null
@@ -71,21 +74,28 @@ Get-ChildItem -LiteralPath (Join-Path $portableStage 'remote-mcp-bridge') -Force
     Where-Object { $_.Name -notin @('_maintenance','workspace') } |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $bridgeResource -Recurse -Force }
 
+$ArchiveRoot = Join-Path $ProjectRoot '_archive/backend-backups'
+New-Item -ItemType Directory -Force -Path $ArchiveRoot | Out-Null
 $backup = $null
-if (Test-Path $BackendResource) {
-    $backup = Join-Path $ResourceRoot "backend-backup-$Stamp"
-    Move-Item -LiteralPath $BackendResource -Destination $backup
-    Write-Host "Previous desktop backend resources preserved at $backup"
-}
 try {
-    Move-Item -LiteralPath $tempResource -Destination $BackendResource
-} catch {
-    if ($backup -and (Test-Path $backup) -and -not (Test-Path $BackendResource)) {
-        Move-Item -LiteralPath $backup -Destination $BackendResource
+    if (Test-Path $BackendResource) {
+        $backup = Join-Path $ArchiveRoot "backend-$Stamp"
+        Move-Item -LiteralPath $BackendResource -Destination $backup
+        Write-Host "Previous desktop backend resources preserved at $backup"
     }
-    throw
+    try {
+        Move-Item -LiteralPath $tempResource -Destination $BackendResource
+    } catch {
+        if ($backup -and (Test-Path $backup) -and -not (Test-Path $BackendResource)) {
+            Move-Item -LiteralPath $backup -Destination $BackendResource
+        }
+        throw
+    }
+} finally {
+    if (Test-Path $tempResource) {
+        Remove-Item -LiteralPath $tempResource -Recurse -Force
+    }
 }
-
 Write-Host 'Installing locked Desktop frontend dependencies...'
 Push-Location $DesktopRoot
 try {

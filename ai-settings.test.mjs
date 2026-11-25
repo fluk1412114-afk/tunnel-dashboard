@@ -128,11 +128,14 @@ test('LM Studio model discovery calls /v1/models and forwards a saved API key', 
 });
 
 test('AI connection status is displayed beside the model selector and key management is grouped', () => {
-  const modelPanel=ui.slice(ui.indexOf('id=\"aiModelHeading\"'),ui.indexOf('id=\"aiKeyHeading\"'));
-  assert.ok(modelPanel.includes('id=\"aiModelName\"'));
-  assert.ok(modelPanel.includes('id=\"aiModelHelp\"'));
-  assert.ok(ui.includes("$('#aiModelHelp').textContent=d.configured?'Connected ? '"));
-  assert.ok(modelPanel.includes('id=\"saveAIConfig\"'));
-  assert.match(ui, /<details class=\"ai-key-manager\">/);
-  assert.equal((ui.match(/id=\"aiActivityApiKey\"/g)||[]).length,1);
+  const start=ui.indexOf('id="aiModelHeading"');
+  const end=ui.indexOf('</section>',start);
+  const modelPanel=ui.slice(start,end);
+  assert.ok(start>=0&&end>start);
+  assert.ok(modelPanel.includes('id="aiModelName"'));
+  assert.ok(modelPanel.includes('id="aiModelHelp"'));
+  assert.ok(modelPanel.includes('id="saveAIConfig"'));
+  assert.match(ui, /modelHelp\.textContent=d\.configured\?/);
+  assert.match(ui, /<details class="ai-key-manager">/);
+  assert.equal((ui.match(/id="aiActivityApiKey"/g)||[]).length,1);
 });

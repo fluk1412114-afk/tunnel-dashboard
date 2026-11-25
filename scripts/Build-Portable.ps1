@@ -151,6 +151,8 @@ try {
         foreach ($required in @(
             'runtime/node.exe',
             'server.mjs',
+            'claude-bridge-supervisor.mjs',
+            'ai-collaboration.mjs',
             'package.json',
             'Start-Dashboard.bat',
             'scripts/Start-Dashboard.ps1',

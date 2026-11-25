@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const workspace = path.join(root, 'workspace');
 const sample = path.join(workspace, 'mcp-smoke-test.txt');
-const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'index.mjs')], cwd: root, env: { ...process.env, TUNNEL_DASHBOARD_SKIP_HANDOVER: '1', TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER: '1' } });
+const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'index.mjs')], cwd: root, env: { ...process.env, TUNNEL_DASHBOARD_SKIP_HANDOVER: '1', TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER: '1', TUNNEL_DASHBOARD_CLAUDE_HTTP: '0' } });
 const client = new Client({ name: 'remote-bridge-smoke-test', version: '1.0.0' });
 try {
   await fs.mkdir(workspace, { recursive: true });
@@ -16,10 +16,10 @@ try {
   const expectedBrowserTools = ['browser_pairing_info','browser_status','browser_list_tabs','browser_get_page','browser_get_elements','browser_navigate','browser_click','browser_type','browser_screenshot','browser_tabs','browser_fill'];
   for (const name of expectedBrowserTools) if (!tools.tools.some(tool => tool.name === name)) throw new Error('Missing Edge browser tool: ' + name);
   const pairing = await client.callTool({ name: 'browser_pairing_info', arguments: {} });
-  if (pairing.isError || !JSON.stringify(pairing.content).includes('edge-extension')) throw new Error('Edge pairing info failed');
+  if (pairing.isError || !JSON.stringify(pairing.content).includes('ghost')) throw new Error('Edge pairing info failed');
   const browserStatus = await client.callTool({ name: 'browser_status', arguments: {} });
   if (browserStatus.isError || !JSON.stringify(browserStatus.content).includes('connected')) throw new Error('Edge status failed');
-  console.log('EDGE_BROWSER_TOOLS', 'PASS');
+  console.log('GHOST_BROWSER_TOOLS', 'PASS');
   if (!tools.tools.some(t => t.name === 'work_trace')) throw new Error('work_trace tool is missing');
   const traceStart = await client.callTool({ name: 'work_trace', arguments: { action: 'start', goal: 'Bridge smoke test', summary: 'Checking explicit task trace lifecycle.' } });
   if (traceStart.isError || !JSON.stringify(traceStart.content).includes('traceId')) throw new Error('work_trace start failed');

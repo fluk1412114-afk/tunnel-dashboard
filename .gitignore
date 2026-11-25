@@ -46,3 +46,12 @@ apps/desktop/node_modules/
 
 # Runtime event and usage logs
 *.jsonl
+
+# Generated desktop staging directory
+.desktop-build/
+
+# Packaged installers and release binaries
+releases/
+
+# Local backups inside agent skills
+.agents/**/_backup*/

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { appendRotatingJsonl } from './activity-log.mjs';
 import { registerEdgeBrowserTools } from './edge-browser.mjs';
 import { registerUpstreamTools, closeUpstreams, getUpstreamStatuses } from './upstreams.mjs';
+import { startClaudeHttpGateway } from './claude-http.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -52,24 +53,26 @@ function buildActivityDetails(name, args) {
       .replace(/((?:--?|\/)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s+)(?:"[^"]*"|'[^']*'|[^\s]+)/gi, '$1[REDACTED]')
       .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED]')
       .slice(0, 5000);
-    return { kind: 'command', label: 'เน€เธยเน€เธเธ“เน€เธเธเน€เธเธ‘เน€เธยเน€เธยเน€เธโ€”เน€เธเธ•เน€เธยเน€เธเธเน€เธเธ‘เน€เธย', command, cwd: String(input.cwd || PROJECT).slice(0, 1200) };
+    return { kind: 'command', label: 'กำลังเรียกใช้คำสั่ง', command, cwd: String(input.cwd || PROJECT).slice(0, 1200) };
   }
   if (['read_file', 'read_multiple_files'].includes(toolName)) {
     const paths = Array.isArray(input.paths) ? input.paths : [filePath];
-    return { kind: 'file', action: 'read', label: 'เน€เธเธเน€เธยเน€เธเธ’เน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธย', path: paths.filter(Boolean).map(value => String(value).slice(0, 1200)).join('\n') };
+    return { kind: 'file', action: 'read', label: 'กำลังอ่านไฟล์', path: paths.filter(Boolean).map(value => String(value).slice(0, 1200)).join('\n') };
   }
-  if (['write_file', 'create_text_file'].includes(toolName)) return { kind: 'file', action: 'write', label: 'เน€เธโฌเน€เธยเน€เธเธ•เน€เธเธเน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธย', path: filePath };
-  if (['edit_block', 'replace_content', 'replace_in_files'].includes(toolName)) return { kind: 'file', action: 'edit', label: 'เน€เธยเน€เธยเน€เธยเน€เธยเน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธย', path: filePath || 'เน€เธยเน€เธยเน€เธเธ…เน€เธยเน€เธยเน€เธยเน€เธยเน€เธยเน€เธเธเน€เธโฌเน€เธยเน€เธยเน€เธโ€ขเน€เธย' };
-  if (['list_directory', 'list_dir'].includes(toolName)) return { kind: 'directory', action: 'list', label: 'เน€เธโ€เน€เธเธเน€เธเธเน€เธเธ’เน€เธเธเน€เธยเน€เธเธ’เน€เธเธเน€เธยเน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธโฌเน€เธโ€เน€เธเธเน€เธเธเน€เธย', path: filePath || '.' };
-  if (toolName === 'create_directory') return { kind: 'directory', action: 'create', label: 'เน€เธเธเน€เธเธเน€เธยเน€เธเธ’เน€เธยเน€เธยเน€เธยเน€เธเธ…เน€เธโฌเน€เธโ€เน€เธเธเน€เธเธเน€เธย', path: filePath };
-  if (toolName === 'move_file') return { kind: 'file', action: 'move', label: 'เน€เธเธเน€เธยเน€เธเธ’เน€เธเธเน€เธยเน€เธยเน€เธเธ…เน€เธย', path: String(input.source || '') + '\n-> ' + String(input.destination || '') };
+  if (['write_file', 'create_text_file'].includes(toolName)) return { kind: 'file', action: 'write', label: 'กำลังเขียนไฟล์', path: filePath };
+  if (['edit_block', 'replace_content', 'replace_in_files'].includes(toolName)) return { kind: 'file', action: 'edit', label: 'กำลังแก้ไขไฟล์', path: filePath || 'ไฟล์ในโปรเจกต์' };
+  if (['list_directory', 'list_dir'].includes(toolName)) return { kind: 'directory', action: 'list', label: 'กำลังแสดงรายการโฟลเดอร์', path: filePath || '.' };
+  if (toolName === 'create_directory') return { kind: 'directory', action: 'create', label: 'กำลังสร้างโฟลเดอร์', path: filePath };
+  if (toolName === 'move_file') return { kind: 'file', action: 'move', label: 'กำลังย้ายไฟล์', path: String(input.source || '') + '\n-> ' + String(input.destination || '') };
   return null;
 }
 let activeToolCalls = 0;
 let activeTrace = null;
 let draining = false;
 const registerTool = server.registerTool.bind(server);
-server.registerTool = (name, config, handler) => registerTool(name, config, async (...args) => {
+const toolDefinitions = [];
+server.registerTool = (name, config, handler) => {
+  const wrappedHandler = async (...args) => {
   if (draining) return { isError: true, content: [{ type: 'text', text: 'Bridge is draining for handover; retry on the active Bridge.' }] };
   activeToolCalls++;
   const started = Date.now();
@@ -122,7 +125,10 @@ server.registerTool = (name, config, handler) => registerTool(name, config, asyn
       // Usage tracking must never interrupt a Remote tool call.
     }
   }
-});
+  };
+  toolDefinitions.push([name, config, wrappedHandler]);
+  return registerTool(name, config, wrappedHandler);
+};
 const psScript = fileURLToPath(new URL('./desktop.ps1', import.meta.url));
 
 function isInside(root, candidate) {
@@ -194,6 +200,7 @@ server.registerTool('run_powershell_batch', { description: 'Run up to 20 related
 
 server.registerTool('desktop_screenshot', { description: 'Capture the full Windows virtual desktop as a PNG image.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const file = path.join(os.tmpdir(), `remote-bridge-${process.pid}-${Date.now()}.png`); try { await desktopAction('Screenshot', { outputPath: file }); const data = await fs.readFile(file); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { await fs.rm(file, { force: true }).catch(() => { }); } });
 
+if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL === '1') {
 server.registerTool('desktop_click', { description: 'Click a point on the Windows desktop. Coordinates are physical screen pixels.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), button: z.enum(['left', 'right', 'middle']).default('left') }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, button }) => { try { return textResult(await desktopAction('Click', { x, y, button })); } catch (e) { return errorResult(e); } });
 
 server.registerTool('desktop_scroll', { description: 'Scroll the Windows desktop at a screen coordinate. Positive delta scrolls up; negative delta scrolls down.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), delta: z.number().int().min(-20).max(20) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, delta }) => { try { return textResult(await desktopAction('Scroll', { x, y, delta })); } catch (e) { return errorResult(e); } });
@@ -201,6 +208,7 @@ server.registerTool('desktop_scroll', { description: 'Scroll the Windows desktop
 server.registerTool('desktop_type_text', { description: 'Paste text into the currently focused Windows control using the clipboard. Replaces clipboard contents.', inputSchema: z.object({ text: z.string().max(10000) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ text }) => { try { return textResult(await desktopAction('TypeText', { text })); } catch (e) { return errorResult(e); } });
 
 server.registerTool('desktop_keypress', { description: 'Send a Windows SendKeys sequence to the focused application, e.g. {ENTER}, ^l, or %({TAB}).', inputSchema: z.object({ keys: z.string().min(1).max(100) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ keys }) => { try { return textResult(await desktopAction('KeyPress', { key: keys })); } catch (e) { return errorResult(e); } });
+}
 
 const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}${INSTANCE_ID === 'legacy' ? '' : '-'+INSTANCE_ID}`;
 let handoverServer = null;
@@ -209,6 +217,7 @@ const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 let shutdownPromise = null;
 let browserShutdown = async () => {};
+let claudeHttpShutdown = async () => {};
 
 async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
   if (shutdownPromise) return shutdownPromise;
@@ -223,8 +232,10 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
       return false;
     }
     process.stderr.write('[remote] Bridge shutdown: ' + reason + '; remaining tool calls=' + activeToolCalls + '\n');
+    try { await claudeHttpShutdown(); }
+    catch (error) { process.stderr.write('[remote] Claude HTTP shutdown warning: ' + error.message + '\\n'); }
     try { await browserShutdown(); }
-    catch (error) { process.stderr.write('[remote] Edge browser shutdown warning: ' + error.message + '\\n'); }
+    catch (error) { process.stderr.write('[remote] Ghost Browser shutdown warning: ' + error.message + '\\n'); }
     try { await closeUpstreams(); }
     catch (error) { process.stderr.write('[remote] Upstream shutdown warning: ' + error.message + '\n'); }
     try { await server.close(); }
@@ -361,6 +372,7 @@ process.once('SIGINT', () => { void shutdownBridge('SIGINT'); });
 process.once('SIGTERM', () => { void shutdownBridge('SIGTERM'); });
 const transport = new StdioServerTransport();
 await server.connect(transport);
+claudeHttpShutdown = await startClaudeHttpGateway({ toolDefinitions, dataRoot: DATA_ROOT });
 const startupStatusFile = process.env.TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE;
 const startupId = process.env.TUNNEL_DASHBOARD_STARTUP_ID;
 if (startupStatusFile && startupId) {

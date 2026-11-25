@@ -22,15 +22,23 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; frame-src http://127.0.0.1:3211; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data:"
+      "csp": "default-src 'self'; frame-src http://127.0.0.1:3211; connect-src ipc: http://ipc.localhost http://127.0.0.1:3211 ws://127.0.0.1:3211; script-src 'self' 'unsafe-inline' http://127.0.0.1:3211; style-src 'self' 'unsafe-inline' http://127.0.0.1:3211; img-src 'self' asset: http://asset.localhost http://127.0.0.1:3211 data:"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "category": "Utility",
     "shortDescription": "Tunnel Dashboard for Windows",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
     "resources": {
       "resources/backend": "backend"
     },

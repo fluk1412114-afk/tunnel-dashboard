@@ -35,7 +35,7 @@ try {
     if (-not $cargoMatch.Success -or $versions.Count -ne 1) { throw 'Application version values do not match.' }
     Write-Host "PASS version consistency: $rootVersion"
 
-    foreach ($file in @('server.mjs','multi-tunnel.mjs','remote-mcp-bridge/index.mjs')) {
+    foreach ($file in @('server.mjs','multi-tunnel.mjs','claude-bridge-supervisor.mjs','remote-mcp-bridge/index.mjs')) {
         & node --check $file
         if ($LASTEXITCODE -ne 0) { throw "Node syntax failed in $file" }
         Write-Host "PASS Node syntax: $file"

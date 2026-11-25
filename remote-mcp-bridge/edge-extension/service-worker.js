@@ -17,8 +17,9 @@ async function call(path, options = {}) {
   const response = await fetch(API + path + '?token=' + encodeURIComponent(key), {
     ...options, headers: { 'content-type': 'application/json', ...(options.headers || {}) }
   });
-  if (!response.ok) throw new Error('Local MCP Bridge returned HTTP ' + response.status);
-  return response.json();
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error('Local MCP Bridge returned HTTP ' + response.status + (data.reason ? ' (' + data.reason + ')' : ''));
+  return data;
 }
 async function status() { try { return await call('/status'); } catch (error) { return { connected: false, error: error.message }; } }
 async function poll() {

@@ -5,22 +5,38 @@ import { readFile } from 'node:fs/promises';
 const server = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
 const ui = await readFile(new URL('./index.html', import.meta.url), 'utf8');
 
-test('AI Reasoning accepts only bounded MCP batches', () => {
-  assert.match(server, /b\.items\.length>10/);
-  assert.match(server, /filter\(item=>item\?\.category==='mcp'\)\.slice\(-10\)/);
+test('AI Reasoning coalesces queued MCP events and deduplicates repeated events', () => {
+  const start=server.indexOf('async function enqueueAIActivity(event)');
+  const end=server.indexOf('async function generateAIActivity(',start);
+  const enqueue=server.slice(start,end);
+  assert.ok(start>=0&&end>start);
+  assert.match(enqueue, /event\.category!=='mcp'/);
+  assert.match(enqueue, /!\['done','error'\]\.includes\(status\)/);
+  assert.match(enqueue, /aiActivityJobs\.find\(job=>job\.key===key/);
+  assert.match(enqueue, /aiActivityJobs\.find\(item=>item\.aiStatus==='queued'\)/);
+  assert.match(enqueue, /job\.items\.push\(event\)/);
+  assert.match(enqueue, /aiActivityJobs=aiActivityJobs\.slice\(0,100\)/);
 });
 
-test('LLM evidence is limited to recent logs, previous sentence, and latest Tool result', () => {
-  assert.match(server, /const evidence=\{recentLogs,previousReasoning:clean\(batch\.previousReasoning\)\.slice\(0,240\),latestToolResult:/);
-  assert.match(server, /const recentLogs=items\.map/);
-  assert.match(server, /output=.*slice\(-1200\)/);
+test('AI Reasoning receives the current MCP event batch, latest Tool result, and previous reasoning', () => {
+  const start=server.indexOf('async function generateAIActivity(event,context={})');
+  const generator=server.slice(start,start+7000);
+  assert.ok(start>=0);
+  assert.match(generator, /context\.events/);
+  assert.match(generator, /context\.latestToolResult\|\|null/);
+  assert.match(generator, /context\.previousReasoning/);
+  assert.match(generator, /clean\(JSON\.stringify\(reasoningInput\)\)/);
+  assert.match(generator, /maxOutputTokens:500/);
+  assert.match(generator, /max_tokens:500/);
 });
 
-test('Live Reasoning shows an immediate placeholder and batches for 300ms', () => {
-  assert.match(ui, /if\(entry\.loading\)return 'กำลังคิด\.\.\.'/);
-  assert.match(ui, /aiActivityDebounce=setTimeout\(async\(\)=>[\s\S]*?\},300\)/);
-  assert.match(ui, /filter\(item=>item\.category==='mcp'\)\.slice\(0,8\)\.reverse\(\)/);
-  assert.match(ui, /aiActivityLastKey/);
+test('Live Reasoning syncs queued jobs and shows a clear thinking placeholder', () => {
+  assert.match(ui, /async function queueAIActivityBatch\(\)/);
+  assert.match(ui, /await syncAIActivityJobs\(\)/);
+  assert.match(ui, /if\(isThinking\)\{const pending=document\.createElement\('div'\)/);
+  assert.match(ui, /pending\.textContent='[^']*';/);
+  assert.ok(ui.includes('กำลังคิด'));
+  assert.match(ui, /completedHistory=aiActivityHistory\.filter/);
 });
 
 test('Live Log exposes AI Reasoning only, not the old category selector', () => {
@@ -34,8 +50,17 @@ test('live reasoning uses the model selected and saved by the user', () => {
   assert.match(server, /No AI model selected/);
 });
 
-test('AI Reasoning does not render a fake zero-line pending entry while waiting for logs', () => {
+test('AI Reasoning renders a pending row only while a queued job is thinking', () => {
   const render=ui.slice(ui.indexOf('function renderLogs(){'),ui.indexOf('const liveIndicator=',ui.indexOf('function renderLogs(){')));
-  assert.doesNotMatch(render, /aiActivityPending\)entries\.unshift/);
-  assert.match(ui, /aiActivityDebounce=setTimeout\(async\(\)=>/);
+  assert.match(render, /const isThinking=aiActivityHistory\.some/);
+  assert.match(render, /if\(isThinking\)\{const pending=/);
+  assert.match(render, /if\(!entries\.length\)\{if\(!isThinking\)/);
+  assert.doesNotMatch(render, /aiActivityPending/);
+});
+
+test('AI Reasoning does not re-enqueue historical MCP logs after syncing jobs', () => {
+  const apply = ui.slice(ui.indexOf('function applyAIActivityJobs'), ui.indexOf('async function syncAIActivityJobs'));
+  assert.match(apply, /aiActivitySeenKeys\.add\(aiActivityItemKey\(item\)\)/);
+  assert.doesNotMatch(apply, /aiActivitySeenKeys=new Set/);
+  assert.match(ui, /function aiActivityItemKey\(item\)\{return JSON\.stringify\(\[item\.at,item\.message,item\.status,item\.details\?\.command\|\|'',item\.details\?\.path\|\|''\]\);\}/);
 });

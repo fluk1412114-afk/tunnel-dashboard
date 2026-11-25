@@ -23,13 +23,14 @@ The project root is D:\WATIT\Downloads\tunnel-dashboard-main. The folder name is
 | `docs/` | Architecture and project documentation |
 | `remote-mcp-bridge/` | Bridge runtime source, lockfile, vendor assets, and dependencies |
 | `scripts/` | Supported startup, watchdog, packaging, and installation scripts |
-| `skills/` | Project-integrated skills and their own dependencies |
-| `.agents/` | Agent instructions and local development skills |
+| `.agents/skills/` | Project-integrated agent skills and their references |
 | `.serena/` | Local Serena cache and project memories; machine-local state |
-| `.portable-build/`, `dist/` | Generated portable-build and release output |
-| `_maintenance/` | Historical backups, one-off patches, tests, and scratch files; not runtime inputs |
+| `.portable-build/`, `.desktop-build/`, `dist/` | Generated build output; not source files |
+| `logs/` | Local build and diagnostic logs |
+| `releases/` | Packaged installers and release artifacts |
+| `_maintenance/backups/` | Historical source backups, preserving their original relative paths; not runtime inputs |
 
-Keep the root limited to the active entry points (`index.html`, `server.mjs`, `Start-Dashboard.bat`, and project metadata). Historical copies belong under `_maintenance/backups/`; never run scripts from `_maintenance/` during normal startup.
+Keep the root limited to active entry points, project-level tests, and project metadata. Historical copies belong under `_maintenance/backups/`; never run files from `_maintenance/` during normal startup.
 ## Runtime relationship
 
 server.mjs serves the Dashboard and coordinates the local Tunnel Client. The Tunnel Client launches the configured Node.js executable with remote-mcp-bridge/index.mjs as its argument; the Bridge runs as a separate stdio MCP process and starts/aggregates the local Serena upstream. This process separation is required by the MCP stdio transport; it does not mean these are separate user-facing projects.

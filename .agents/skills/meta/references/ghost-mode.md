@@ -1,6 +1,6 @@
 # Ghost Mode architecture
 
-Ghost Mode is the default browser transport for this Skill. It operates a separate browser process and isolated profile; it does not attach to the user's everyday browser.
+Ghost Mode is the default browser transport for this Skill. Browser startup is lazy and task-driven: `connectGhost()` starts a managed browser only when a workflow needs it, then reuses the existing managed session when its PID and loopback endpoint are healthy. It operates a separate browser process and isolated profile; it does not attach to the user's everyday browser. Workflows must not terminate a session that may still be in use; explicit `ghost stop` remains a user-directed action.
 
 ## Isolation and control model
 
@@ -37,7 +37,7 @@ node scripts/ghost-launcher.js stop --browser edge
 node scripts/viewer-server.js --browser edge
 ```
 
-The viewer is read-only and listens at `http://127.0.0.1:9229/viewer`. Chromium uses `Page.startScreencast`; Firefox/WebKit use screenshot polling at 800 ms. Viewer output includes browser, URL, status, and screenshot. It is not exposed to the network.
+The viewer is read-only and listens at `http://127.0.0.1:9229/viewer`. It connects only when explicitly requested. Frame capture starts only while at least one viewer stream is connected and stops when the last viewer disconnects. Chromium uses `Page.startScreencast` at a reduced frame size/rate; Firefox/WebKit use screenshot polling at 1200 ms. Closing the Viewer does not terminate the Ghost Browser session. It is not exposed to the network.
 
 ## Manual sign-in and consequential actions
 

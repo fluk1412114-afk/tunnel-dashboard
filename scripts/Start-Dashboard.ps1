@@ -67,7 +67,7 @@ function Test-DashboardHttpReady {
             $script:LastReadyError = 'Dashboard health endpoint returned an unexpected response.'
             return $false
         }
-        $ui = Invoke-WebRequest -Uri "$Base/ui" -TimeoutSec $ReadinessRequestTimeoutSeconds -UseBasicParsing
+        $ui = Invoke-WebRequest -Uri $Base -TimeoutSec $ReadinessRequestTimeoutSeconds -UseBasicParsing
         if ($ui.StatusCode -ne 200 -or $ui.Content -notmatch '<html') {
             $script:LastReadyError = "UI health check failed. HTTP $($ui.StatusCode); HTML=$($ui.Content -match '<html')."
             return $false
@@ -140,5 +140,11 @@ if (-not $ready) {
     ) -join [Environment]::NewLine
     throw "Dashboard health/UI did not become ready on $Base within $ReadinessTimeoutSeconds seconds. Browser was not opened.`n$diagnostic"
 }
-Start-Process "$Base/ui"
-Write-Output "Dashboard is healthy: $Base/ui"
+# Keep a lightweight Windows notification-area controller available while the browser is open.
+$TrayScript = Join-Path $PSScriptRoot 'TunnelDashboard-Tray.ps1'
+if (Test-Path -LiteralPath $TrayScript -PathType Leaf) {
+    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"' + $TrayScript + '"')) -WindowStyle Hidden | Out-Null
+}
+Start-Process $Base
+Write-Output "Dashboard is healthy: $Base"
+Write-Output 'Opened Tunnel Dashboard in the default web browser.'

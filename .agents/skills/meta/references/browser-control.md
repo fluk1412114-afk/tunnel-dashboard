@@ -16,6 +16,8 @@ Profiles are isolated under `%LOCALAPPDATA%\MetaAI-CDP-Profile\<browser>` on Win
 
 ## Start and connect
 
+Normal workflows should not require a separate manual start command. Browser launch is lazy: `connectGhost()` starts Ghost only when needed and reuses a healthy managed session. The isolated browser remains headless unless `--headed` is explicitly requested. Do not launch the Viewer for routine automation.
+
 ```powershell
 node scripts/ghost-launcher.js --browser chrome
 node scripts/ghost-launcher.js --browser edge

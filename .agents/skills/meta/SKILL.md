@@ -23,9 +23,11 @@ Meta AI is the web-side operational lead. ChatGPT is the independent analyst and
    - Image/video workflows: [references/creative-generation.md](references/creative-generation.md)
    - Assistant planning: [references/assistant-agent.md](references/assistant-agent.md)
    - Capability verification: [references/capability-map.md](references/capability-map.md)
-4. Ghost Mode is ON by default. Use its isolated per-browser profile and loopback-only endpoint. Choose a browser using the user's stated preference or the registry fallback. Do not attach to the everyday browser profile. See [references/ghost-mode.md](references/ghost-mode.md).
-5. Use Playwright locators for page actions. Inspect the live page before acting and after meaningful changes.
-6. Verify the actual result before reporting success. Distinguish completed, partially completed, blocked, and unverified work.
+4. Ghost Mode is ON by default, but Browser launch is lazy: do not start it until the requested workflow actually needs a web page. `connectGhost()` ensures a managed isolated browser is running and reuses its session when available. Use its isolated per-browser profile and loopback-only endpoint. Never attach to the everyday browser profile. See [references/ghost-mode.md](references/ghost-mode.md).
+5. Keep automation headless by default. Do not start the Viewer unless the user asks to watch; the Viewer captures frames only while a viewer stream is connected.
+6. Reuse the existing Meta AI page instead of creating extra tabs. Do not close active pages or browser processes as an idle optimization. Let the workflow release its connection when finished; use explicit Ghost stop only when the user asks.
+7. Use Playwright locators for page actions. Inspect the live page before acting and after meaningful changes.
+8. Verify the actual result before reporting success. Distinguish completed, partially completed, blocked, and unverified work.
 
 Do not ask the user to choose an internal mode when their intent is clear. Ask one concise question only if an essential choice cannot be inferred or an external action requires authorization.
 

@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import { resolveBrowser, getProfileStatePath } from './browser-profiles.js';
+import { ensureGhost } from './ghost-launcher.js';
 import { chromium, firefox, webkit } from 'playwright-core';
 
 const BLOCKED_AUTH = /password|passcode|one[- ]time|otp|verification[- ]code|captcha|two[- ]factor|mfa/i;
 const SENSITIVE_ACTION = /\b(post|publish|comment|share|message|send message|follow|purchase|buy|checkout|pay|payment|delete account|change password|account settings)\b/i;
 
 export async function connectGhost({ browser = 'chrome' } = {}) {
-  const selected = resolveBrowser(browser);
+  const ensured = await ensureGhost({ browser });
+  const selected = resolveBrowser(ensured.browser);
   const state = getProfileStatePath(selected);
   let connected;
   if (selected.engine === 'firefox' || selected.engine === 'webkit') {

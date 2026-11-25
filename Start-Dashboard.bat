@@ -1,5 +1,6 @@
 @echo off
 setlocal
+title Tunnel Dashboard - Browser Launcher
 cd /d "%~dp0"
 
 rem Prefer the portable Node.js runtime shipped with the release package.

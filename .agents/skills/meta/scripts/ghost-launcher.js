@@ -136,6 +136,57 @@ export async function launchGhost({ browser = 'chrome', headed = false, port } =
   throw new Error(`${selected.name} started but its local debugging endpoint did not become ready.`);
 }
 
+function isManagedGhostProcess(pid, selected) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (process.platform === 'win32') {
+    const profile = selected.profilePath.replace(/'/g, "''");
+    const expected = selected.engine === 'firefox' || selected.engine === 'webkit'
+      ? `$p.CommandLine -like '*--worker --browser ${selected.id}*'`
+      : `$p.CommandLine -like '*--user-data-dir=${profile}*'`;
+    try {
+      execFileSync('powershell.exe', ['-NoProfile', '-Command',
+        `$p=Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"; if ($p -and (${expected})) { exit 0 } else { exit 1 }`],
+      { stdio: 'ignore', windowsHide: true });
+      return true;
+    } catch { return false; }
+  }
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
+}
+
+export async function ensureGhost({ browser = 'chrome', headed = false, port } = {}) {
+  const selected = resolveBrowser(browser);
+  const actualPort = Number(port || selected.port);
+  const state = getProfileStatePath(selected);
+  if (fs.existsSync(state.pid)) {
+    const pid = Number(fs.readFileSync(state.pid, 'utf8').trim());
+    const alive = isManagedGhostProcess(pid, selected);
+    const endpointValue = (selected.engine === 'firefox' || selected.engine === 'webkit') && fs.existsSync(state.endpoint)
+      ? fs.readFileSync(state.endpoint, 'utf8').trim()
+      : '';
+    const ready = selected.engine === 'firefox' || selected.engine === 'webkit'
+      ? endpointValue.startsWith('ws://127.0.0.1:')
+      : await chromiumReady(actualPort);
+    if (alive && ready) {
+      return {
+        browser: selected.id, port: actualPort,
+        endpoint: selected.engine === 'firefox' || selected.engine === 'webkit'
+          ? fs.readFileSync(state.endpoint, 'utf8').trim()
+          : `http://127.0.0.1:${actualPort}`,
+        profilePath: selected.profilePath, reused: true
+      };
+    }
+    if (!alive) {
+      for (const file of [state.pid, state.endpoint]) {
+        try { fs.unlinkSync(file); } catch {}
+      }
+    } else if (!ready) {
+      throw new Error(`Ghost ${selected.id} process is active but its control endpoint is unavailable; refusing to start a duplicate.`);
+    }
+  }
+  const launched = await launchGhost({ browser: selected.id, headed, port: actualPort });
+  return { ...launched, reused: false };
+}
+
 export async function stopGhost(browser = 'chrome') {
   const selected = resolveBrowser(browser);
   const state = getProfileStatePath(selected);

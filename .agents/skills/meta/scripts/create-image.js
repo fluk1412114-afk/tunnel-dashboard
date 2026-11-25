@@ -31,8 +31,7 @@ if (!prompt.trim()) {
 let connection;
 try {
   connection = await connectGhost({ browser });
-  const { context, selectedBrowser } = connection;
-  const page = await context.newPage();
+  const { page, selectedBrowser } = connection;
   await waitForMetaAI(page);
   const tiles = page.locator('img[data-testid="ur-image-tile"]');
   const baseline = await tiles.count();

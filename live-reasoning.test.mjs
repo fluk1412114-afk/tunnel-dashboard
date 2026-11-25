@@ -62,5 +62,34 @@ test('AI Reasoning does not re-enqueue historical MCP logs after syncing jobs', 
   const apply = ui.slice(ui.indexOf('function applyAIActivityJobs'), ui.indexOf('async function syncAIActivityJobs'));
   assert.match(apply, /aiActivitySeenKeys\.add\(aiActivityItemKey\(item\)\)/);
   assert.doesNotMatch(apply, /aiActivitySeenKeys=new Set/);
-  assert.match(ui, /function aiActivityItemKey\(item\)\{return JSON\.stringify\(\[item\.at,item\.message,item\.status,item\.details\?\.command\|\|'',item\.details\?\.path\|\|''\]\);\}/);
+  assert.match(ui, /function aiActivityItemKey\(item\)\{const command=String\(item\?\.details\?\.command/);
+  assert.match(ui, /if\(!logsLoaded\)return;/);
+  assert.match(ui, /cachedLogs=data\.items\|\|\[\];logsLoaded=true/);
+  assert.match(ui, /const unique=new Map\(\),priority=/);
+  assert.match(server, /traceLine=command\.split\(String\.fromCharCode\(10\)\)/);
+  assert.match(server, /job\.items\.some\(item=>aiActivityEventKey\(item\)===key\)/);
+});
+test('AI activity enqueue does not trigger a redundant Live Log scan and batches log updates', () => {
+  assert.ok(server.includes("if(req.method!=='GET'&&endpoint!=='/api/ai/activity')scheduleLogUpdate();"));
+  assert.ok(server.includes(`let logUpdateTimer=null;function scheduleLogUpdate(){if(logUpdateTimer)return;logUpdateTimer=setTimeout(()=>{logUpdateTimer=null;pushUpdate('logs');},250);logUpdateTimer.unref?.();}`));
+});
+test('AI Reasoning skips unchanged DOM renders and duplicate queue renders', () => {
+  const start=ui.indexOf('function applyAIActivityJobs(jobs)');
+  const end=ui.indexOf('async function syncAIActivityJobs()',start);
+  const apply=ui.slice(start,end);
+  assert.match(apply,/signature!==aiActivityRenderSignature/);
+  assert.match(apply,/aiActivityRenderSignature=signature;renderLogs\(\)/);
+  const queue=ui.slice(ui.indexOf('async function queueAIActivityBatch()'),ui.indexOf('async function loadLogs()'));
+  const logs=ui.slice(ui.indexOf('async function loadLogs()'),ui.indexOf('function renderLogs()'));
+  assert.doesNotMatch(queue,/cachedLogs=data\.items\|\|\[\];renderLogs\(\)/);
+  assert.doesNotMatch(logs,/cachedLogs=data\.items\|\|\[\];renderLogs\(\)/);
+});
+
+
+test('LIVE AI Reasoning displays raw dashboard logs when no AI model is connected', () => {
+  assert.match(ui, /async function syncAIReasoningAvailability\(\)/);
+  assert.match(ui, /status\.configured&&String\(status\.model\|\|''\)\.trim\(\)/);
+  assert.match(ui, /if\(aiReasoningConnected===false\)\{renderRawMCPLogs\(box\);return;\}/);
+  assert.match(ui, /function renderRawMCPLogs\(box\)/);
+  assert.match(ui, /if\(!aiReasoningConnected\)\{renderLogs\(\);return;\}/);
 });

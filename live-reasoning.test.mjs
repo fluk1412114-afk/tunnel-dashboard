@@ -35,7 +35,7 @@ test('Live Reasoning syncs queued jobs and shows a clear thinking placeholder', 
   assert.match(ui, /await syncAIActivityJobs\(\)/);
   assert.match(ui, /if\(isThinking\)\{const pending=document\.createElement\('div'\)/);
   assert.match(ui, /pending\.textContent='[^']*';/);
-  assert.ok(ui.includes('กำลังคิด'));
+  assert.ok(ui.includes(String.fromCodePoint(0xe01,0xe33,0xe25,0xe31,0xe07,0xe04,0xe34,0xe14)));
   assert.match(ui, /completedHistory=aiActivityHistory\.filter/);
 });
 
@@ -89,7 +89,25 @@ test('AI Reasoning skips unchanged DOM renders and duplicate queue renders', () 
 test('LIVE AI Reasoning displays raw dashboard logs when no AI model is connected', () => {
   assert.match(ui, /async function syncAIReasoningAvailability\(\)/);
   assert.match(ui, /status\.configured&&String\(status\.model\|\|''\)\.trim\(\)/);
-  assert.match(ui, /if\(aiReasoningConnected===false\)\{renderRawMCPLogs\(box\);return;\}/);
+  assert.match(ui, /if\(aiReasoningConnected===false\)\{renderRawMCPLogs\(box\);box\.scrollTop=0;return;\}/);
   assert.match(ui, /function renderRawMCPLogs\(box\)/);
   assert.match(ui, /if\(!aiReasoningConnected\)\{renderLogs\(\);return;\}/);
+});
+
+test('Live AI Reasoning sorts newest entries first and always returns the log to the top', () => {
+  const start = ui.indexOf('function renderLogs(){');
+  const end = ui.indexOf('const liveIndicator=', start);
+  const render = ui.slice(start, end);
+  assert.match(render, /completedHistory\.slice\(\)\.sort\(\(a,b\)=>[\s\S]*return atB-atA/);
+  assert.match(render, /box\.scrollTop=0;/);
+  assert.doesNotMatch(render, /aiLogUserScrolled|priorScroll/);
+});
+test('Raw Live Log sorts all entries newest first instead of reversing the API result', () => {
+  const start=ui.indexOf('function renderRawMCPLogs(box)');
+  const end=ui.indexOf('function aiActivitySentence',start);
+  const render=ui.slice(start,end);
+  assert.ok(start>=0&&end>start);
+  assert.ok(render.includes('cachedLogs.slice().sort((a,b)=>'));
+  assert.ok(render.includes('return atB-atA'));
+  assert.ok(!render.includes('cachedLogs.slice().reverse()'));
 });

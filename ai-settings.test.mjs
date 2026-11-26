@@ -85,15 +85,17 @@ test('AI Base URL accepts local HTTP endpoints while requiring HTTPS for remote 
   assert.ok(server.includes('item.provider===config.provider||item.baseUrl===config.baseUrl'));
 });
 
-test('The only API Key input is located inside AI Activity', () => {
+test('AI and Tunnel keys use dedicated inputs and save actions', () => {
   assert.equal((ui.match(/id=\"aiActivityApiKey\"/g)||[]).length,1);
   assert.doesNotMatch(ui,/id=\"sharedApiKey\"/);
   assert.doesNotMatch(ui,/Shared API Key/);
   assert.ok(ui.indexOf('id=\"aiActivityApiKey\"')<ui.indexOf('id=\"aiKeyEntries\"'));
-  assert.match(ui,/apiKey=\$\('#aiActivityApiKey'\)\.value\.trim\(\)/);
   assert.match(ui,/id=\"saveAIKey\"/);
-  assert.match(ui,/id=\"saveKey\"/);
-  assert.doesNotMatch(ui,/id=\"(?:apiKey|aiModelKey|newTunnelKey)\"/);
+  assert.match(ui,/id=\"newTunnelKey\"/);
+  assert.match(ui,/id=\"defaultTunnelKey\"/);
+  assert.match(ui,/apiKey=\$\('#newTunnelKey'\)\.value\.trim\(\)/);
+  assert.match(ui,/\$\('#saveKey'\)\.onclick[\s\S]{0,200}#defaultTunnelKey/);
+  assert.doesNotMatch(ui,/id=\"(?:apiKey|aiModelKey)\"/);
 });
 
 test('Saving AI provider settings does not clear Live Log activity history', () => {

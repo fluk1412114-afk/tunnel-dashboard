@@ -43,6 +43,22 @@ test('Add Tunnel clears the real Tunnel ID field and has no stale id reference',
   assert.doesNotMatch(ui, /newTunnelId/);
 });
 
+test('AI and Tunnel keys use separate inputs with their own save actions', () => {
+  assert.match(ui, /id="aiActivityApiKey"/);
+  assert.match(ui, /id="newTunnelKey"/);
+  assert.match(ui, /id="defaultTunnelKey"/);
+  assert.match(ui, /\$\('#addTunnel'\)\.onclick[\s\S]{0,400}#newTunnelKey/);
+  assert.match(ui, /\$\('#saveKey'\)\.onclick[\s\S]{0,200}#defaultTunnelKey/);
+  assert.doesNotMatch(ui, /\$\('#saveKey'\)\.onclick[\s\S]{0,200}#aiActivityApiKey/);
+});
+
+test('Live Log collapses repeated events and the empty chat card stays compact', () => {
+  assert.match(ui, /id="logCollapse"/);
+  assert.match(ui, /repeatCount/);
+  assert.match(ui, /for\(const item of collapsed\)/);
+  assert.match(ui, /:not\(:has\(\.td-chat-transcript > \*\)\)/);
+});
+
 test('Tool Center renders the live Bridge catalog from /api/tools instead of a hard-coded list', () => {
   assert.match(ui, /api\('\/api\/tools'/);
   assert.match(ui, /name\.startsWith\('serena__'\)/);

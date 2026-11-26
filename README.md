@@ -19,6 +19,12 @@ The target PC does not need Node.js because the Node.js 22 LTS runtime and Bridg
 - [คู่มือติดตั้งและใช้งานภาษาไทย](docs/MULTI-TUNNEL-USER-GUIDE.md)
 - [Multi-Tunnel architecture and delivery plan](docs/MULTI-TUNNEL-ARCHITECTURE.md) — implementation status, isolation rules, and remaining verification.
 
+## AI-assisted development
+
+TD includes the unified Ponytail development skill at `.agents/skills/ponytail/SKILL.md`. AI collaborators should read this file before coding when the host supports project-local skills.
+
+Use `/ponytail` for the default Full workflow. Switch levels with `/ponytail lite`, `/ponytail full`, `/ponytail ultra`, or `/ponytail off`. Read-only actions: `/ponytail review`, `/ponytail audit`, `/ponytail debt`, `/ponytail gain`, and `/ponytail help`. Slash-command support depends on the AI host; the skill file is the source of truth for its behavior.
+
 ## First-time setup on another Windows PC
 
 1. Download the latest `TunnelDashboard-Windows-x64-Node22-*.zip` from the GitHub Releases page and extract the entire folder.

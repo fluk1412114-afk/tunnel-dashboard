@@ -62,6 +62,13 @@ test('Theme tokens define every variable the UI consumes', () => {
   assert.match(block[1], /--td-muted:#5f6975!important/);
 });
 
+test('Light theme keeps a single card surface per page', () => {
+  const block = ui.match(/<style id="td-theme-tokens">([\s\S]*?)<\/style>/)[1];
+  assert.match(block, /\.page-panel\{background:transparent!important;border:0!important;box-shadow:none!important/);
+  assert.match(block, /#page-overview #tunnelInstances>article\{background:var\(--td-soft\)!important;border:0!important/);
+  assert.match(block, /#aiCollaborationPanel\.td-collab-app\{background:var\(--td-panel\)!important;border:0!important/);
+});
+
 test('Serena and uv install buttons resolve their accent colour in both themes', () => {
   assert.doesNotMatch(ui, /var\(--td-anthro-accent\)/);
   assert.match(ui, /#installSerena,#installUv\{[^}]*var\(--td-anthro-accent,#1e4d86\)/);

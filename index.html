@@ -1631,6 +1631,17 @@ body[data-theme] .ai-setting-panel{padding:16px!important;border-radius:12px!imp
  body[data-theme] .page-panel{gap:14px!important}
  body[data-theme] :is(.page-panel.active>.card,#page-overview>section.card,#page-usage>.card){padding:16px!important}
 }
+/* One card per page: the page card is the only bordered surface.
+   Everything inside is a flat row with a hairline divider or a soft tinted zone. */
+body[data-theme] .page-panel{background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important}
+body[data-theme] .page-panel>.card{box-shadow:none!important}
+body[data-theme] #page-overview>section.card>section.card{background:transparent!important;border:0!important;border-bottom:1px solid var(--td-border)!important;border-radius:0!important;box-shadow:none!important;margin:0!important;padding:16px 0!important}
+body[data-theme] #page-overview details{background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+body[data-theme] #page-overview .ai-key-manager{padding:12px 0!important;border-top:1px solid var(--td-border)!important}
+body[data-theme] #collabSettingsDrawer .td-drawer-settings{padding-top:14px!important;border-top:1px solid var(--td-border)!important}
+body[data-theme] #page-overview #tunnelInstances>article{background:var(--td-soft)!important;border:0!important;border-radius:10px!important;box-shadow:none!important;padding:12px 14px!important}
+body[data-theme] #aiCollaborationPanel.td-collab-app{background:var(--td-panel)!important;border:0!important;box-shadow:none!important}
+body[data-theme] #aiCollaborationPanel .td-chat-composer{box-shadow:none!important}
 </style>
 </body>
 </html>

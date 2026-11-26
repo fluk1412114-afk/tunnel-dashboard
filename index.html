@@ -504,6 +504,7 @@ body[data-theme="dark"] .log-filters .log-clear-btn:active{background:#4a2c2a!im
 .page-panel>.card{min-width:0;border-radius:12px}
 #page-usage>.card,#page-tools>.card,#page-processes>.card{padding:20px}
 #page-usage .usage-stat,#page-usage .token-stat,#page-tools .usage-stat{min-width:0;border-radius:10px}
+#page-tools #toolCenterGroups{align-items:start}
 #page-tools #toolCenterGroups>*{min-width:0;border-radius:10px}
 #page-processes .process-heading{align-items:center;justify-content:space-between;flex-wrap:wrap}
 #page-processes .process-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -748,6 +749,8 @@ async function loadToolCenter(){
    const groupFor=name=>name.startsWith('serena__')?{title:'MCP · Serena (proxied)',note:'เครื่องมือจาก Serena upstream ผ่าน stdio'}:name.startsWith('browser_')?{title:'MCP · Ghost Browser',note:'เบราว์เซอร์ Headless แยกจาก Edge ของผู้ใช้'}:name.startsWith('skills_')?{title:'MCP · Skills',note:'ค้นหาและโหลด SKILL.md ที่ติดตั้งไว้'}:name==='request_user_input'||name.startsWith('task_')?{title:'MCP · Tasks & Elicitation',note:'ติดตามสถานะงานและรับข้อมูลเพิ่มเติมจากผู้ใช้'}:name.startsWith('desktop_')?{title:'MCP · Desktop control',note:'ควบคุมเดสก์ท็อป (ปิดเป็นค่าเริ่มต้น)'}:name==='upstream_status'?{title:'MCP · Upstreams',note:'สถานะ upstream ที่เชื่อมต่อ'}:{title:'MCP · System & Files',note:'เครื่องมือระบบ ไฟล์ และติดตามงาน'};
    for(const name of liveTools){const meta=groupFor(name);let group=groups.find(item=>item.title===meta.title);if(!group){group={...meta,items:[]};groups.push(group);}group.items.push(name);}
   }
+  const groupOrder=['MCP · System & Files','MCP · Ghost Browser','MCP · Skills','MCP · Tasks & Elicitation','MCP · Desktop control','MCP · Upstreams','MCP · Serena (proxied)'];
+  groups.sort((a,b)=>{const ia=groupOrder.indexOf(a.title),ib=groupOrder.indexOf(b.title);return (ia<0?99:ia)-(ib<0?99:ib);});
   if(!liveTools.length){const empty=document.createElement('div');empty.className='usage-empty';empty.textContent='ยังไม่มี Tool Catalog · Bridge จะเขียนรายการเมื่อเริ่มทำงานครั้งถัดไป';root.append(empty);}
   const toolCatalog=groups.flatMap(group=>group.items),byTool=usage.byTool||{},topTools=usage.topTools||[];
   const calls=Object.values(byTool).reduce((sum,item)=>sum+(Number(item?.count??item?.calls??item)||0),0)||topTools.reduce((sum,item)=>sum+(Number(item.count)||0),0);
@@ -757,9 +760,12 @@ async function loadToolCenter(){
   $('#toolUpstreamCount').textContent=(status.bridgeStatus?.upstreams||[]).filter(item=>item.connected).length;
   for(const group of groups){
    const card=document.createElement('article');card.className='usage-tools-panel';card.style.cssText='min-width:0;padding:15px';
-   const heading=document.createElement('strong');heading.textContent=group.title;heading.style.cssText='font-size:13px;color:var(--td-text,#ddd)';
+   const heading=document.createElement('div');heading.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:700;color:var(--td-text,#ddd)';
+   const headingText=document.createElement('strong');headingText.textContent=group.title;
+   const headingCount=document.createElement('span');headingCount.className='usage-tool-count';headingCount.textContent=String(group.items.length);
+   heading.append(headingText,headingCount);
    const note=document.createElement('div');note.className='help';note.style.marginTop='5px';note.textContent=group.note;
-   const list=document.createElement('div');list.style.cssText='display:grid;gap:6px;margin-top:12px';
+   const list=document.createElement('div');list.style.cssText='display:grid;gap:6px;margin-top:12px'+(group.items.length>12?';max-height:340px;overflow:auto;padding-right:4px':'');
    for(const name of group.items){
     const row=document.createElement('div');row.className='usage-tool';
     const label=document.createElement('span');label.className='usage-tool-name';label.textContent=name;

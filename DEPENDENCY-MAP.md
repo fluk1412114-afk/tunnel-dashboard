@@ -9,6 +9,10 @@ Keep the Bridge as the local core. Keep Windows/filesystem/PowerShell/desktop/br
 
 The Tunnel Client is a separate connectivity layer. It is not required for the Bridge-to-Serena stdio hop itself, but it is required for the configured remote tunnel access path. Do not stop, restart, or reconfigure it as part of this change.
 
+## Browser path update (2026-11-26)
+
+The browser tools no longer use Playwright-over-CDP on port 9222. `remote-mcp-bridge/edge-browser.mjs` launches an isolated headless Edge persistent context ("Ghost Browser") that never attaches to the user's normal Edge session. The CDP measurement sections below are kept as historical records of the retired design; they are not the current execution path and must not be used to judge Ghost Browser latency.
+
 ## Per-tool dependency classification
 
 | Tool(s) | Current execution path | Dependency | Recommendation |
@@ -18,7 +22,7 @@ The Tunnel Client is a separate connectivity layer. It is not required for the B
 | `write_file`, `create_directory` | Node.js filesystem APIs | Local disk and path guard | Keep Local; preserve overwrite safeguards |
 | `run_powershell` | Bridge spawns `powershell.exe` | Local PowerShell runtime | Keep Local; retain timeout and user-level permissions |
 | `desktop_screenshot`, `desktop_click`, `desktop_scroll`, `desktop_type_text`, `desktop_keypress` | Bridge -> local PowerShell script / Windows desktop | Local interactive session | Keep Local; inherently tied to the active desktop session |
-| `browser_status`, `browser_tabs`, `browser_click`, `browser_fill`, `browser_screenshot`, `browser_navigate` | Bridge -> Playwright -> CDP endpoint | Local dedicated browser profile at port 9222 | Keep Local; do not attach to the user's normal Edge profile |
+| `browser_*` (`browser_pairing_info`, `browser_status`, `browser_list_tabs`, `browser_get_page`, `browser_get_elements`, `browser_navigate`, `browser_click`, `browser_type`, `browser_screenshot`; aliases `browser_tabs`, `browser_fill`) | Bridge -> Playwright Core -> isolated headless Edge ("Ghost Browser") | Local persistent profile at `%APPDATA%\TunnelDashboard\ghost-browser-profile`; no CDP endpoint, extension, or user-profile attachment | Keep Local; never attach to the user's normal Edge profile |
 | `serena__*` (34 tools in inspected runtime) | Bridge -> Serena executable -> MCP stdio -> proxied tool | Local Serena executable, project context and Serena runtime | Keep as Local child-process dependency; proxy boundary adds a small local hop |
 | `upstream_status` | Bridge reads in-memory connection status | Local Bridge state | Keep Local |
 | Tunnel Client | Dashboard launches/monitors tunnel client | External tunnel service/network | Keep only for remote access; don't put local filesystem/desktop calls through it |
@@ -34,7 +38,7 @@ Source: existing `%APPDATA%\TunnelDashboard\usage.jsonl`, filtered to the last 6
 | Local filesystem / OS | 46 | 4.3 ms | 9 ms | 28 |
 | Local Serena stdio proxy | 195 | 92.2 ms | 144 ms | 9 |
 | Local desktop PowerShell | 15 | 281.1 ms | 523 ms | 9 |
-| Local browser CDP | 23 | 274.3 ms | 1,043 ms | 2 |
+| Local browser CDP (historical, retired path) | 23 | 274.3 ms | 1,043 ms | 2 |
 | Local PowerShell command | 211 | 2,018.6 ms | 6,963 ms | 16 |
 
 The logged error count is the Bridge wrapper's `outcome=error`; it may include expected failures or diagnostics. It is not proof of a connectivity fault. Investigate before changing retry or routing behavior.
@@ -96,7 +100,7 @@ The grouping is derived from existing Bridge usage records. No new network probe
 - Backup: `_maintenance/backup-perf-20261120/index.mjs`.
 - No packages installed; no Edge profile launched; no CTX/Session counters, usage files, enforcement state, Tunnel configuration, or normal Edge profile modified.
 
-### Live CDP verification (2026-11-20)
+### Historical: Live CDP verification (2026-11-20) — retired design
 
 - Started the dedicated Microsoft Edge profile using `%USERPROFILE%\\.agents\\skills\\meta\\scripts\\launch-meta-cdp.js`; verified `Edg/157.0.4341.60` on `127.0.0.1:9222` and the `MetaAI-CDP-Profile` command line. The everyday Edge profile was left untouched.
 - `browser_tabs`, latest 10 Bridge usage samples after connection warm-up: average 6.8 ms, median 6 ms, P95 12 ms, range 4–12 ms, 0 errors. It returned two tabs. This is the Bridge-side execution duration, not full ChatGPT/tunnel round-trip.
@@ -104,7 +108,7 @@ The grouping is derived from existing Bridge usage records. No new network probe
 - Tool-call wall time observed from the remote caller was approximately 0.7–1.6 seconds; that includes tunnel/client transport and must not be compared directly with Bridge-side usage durations.
 - The first Edge launcher invocation exceeded the command wrapper timeout, but follow-up checks confirmed the dedicated Edge process and CDP endpoint were successfully started and healthy. No second browser instance was launched.
 
-### Persistent browser_status cache verification (2026-11-20 23:38 Thailand)
+### Historical: Persistent browser_status cache verification (2026-11-20 23:38 Thailand) — retired design
 
 - Root cause confirmed: the earlier handler checked `cdpBrowser` but never initialized it, so each status call fell through to `findCdpEndpoint()` and took 229–238 ms.
 - Changed `browser_status` to call `getCdpBrowser()`. The first call establishes the persistent CDP connection; subsequent calls reuse it. The `disconnected` event continues to clear both `cdpBrowser` and `cdpEndpoint`, so the next call must rediscover the endpoint and reconnect. A failed connect returns `connected: false` and clears the cache.
@@ -118,7 +122,7 @@ The grouping is derived from existing Bridge usage records. No new network probe
 ## Next optimization candidates
 
 1. Reduce PowerShell process-launch overhead for repeated lightweight local queries, only after identifying safe commands to batch or replace with Node APIs.
-2. Completed: reuse the persistent browser CDP connection for `browser_status`; keep monitoring cache invalidation and reconnect behavior without interrupting the active Edge session.
+2. Superseded: the CDP path and its `browser_status` cache were replaced by the isolated Ghost Browser. Current browser hardening work belongs in `remote-mcp-bridge/edge-browser.mjs`.
 3. Investigate logged error outcomes separately before changing any retry behavior.
 4. Add controlled repeated samples for representative read-only tools and report median/P95; avoid using one-off calls as performance claims.
 5. Keep Serena local stdio. Only split or lazy-load Serena if startup profiling proves it materially delays Bridge readiness; do not replace it with a remote endpoint by default.

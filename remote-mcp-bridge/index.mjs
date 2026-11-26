@@ -377,6 +377,16 @@ process.once('SIGTERM', () => { void shutdownBridge('SIGTERM'); });
 const transport = new StdioServerTransport();
 await server.connect(transport);
 claudeHttpShutdown = await startClaudeHttpGateway({ toolDefinitions, dataRoot: DATA_ROOT });
+// Publish the live tool catalog so the Dashboard Tool Center reflects this Bridge, including proxied upstreams.
+const toolCatalogFile = path.join(DATA_ROOT, 'bridge-tools.json');
+try {
+  const catalog = { pid: process.pid, updatedAt: new Date().toISOString(), tools: toolDefinitions.map(([name, config]) => ({ name, title: String(config?.title || '') })), upstreams: getUpstreamStatuses() };
+  const temporary = toolCatalogFile + '.tmp-' + process.pid;
+  await fs.writeFile(temporary, JSON.stringify(catalog), 'utf8');
+  await fs.rename(temporary, toolCatalogFile);
+} catch (error) {
+  process.stderr.write('[remote] Tool catalog write failed: ' + String(error?.message || error) + '\n');
+}
 const startupStatusFile = process.env.TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE;
 const startupId = process.env.TUNNEL_DASHBOARD_STARTUP_ID;
 if (startupStatusFile && startupId) {

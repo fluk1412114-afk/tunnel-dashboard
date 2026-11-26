@@ -9,6 +9,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {createTunnelManager} from './multi-tunnel.mjs';
 import {createClaudeBridgeSupervisor} from './claude-bridge-supervisor.mjs';
 import {createAICollaboration} from './ai-collaboration.mjs';
+import {appendRotatingJsonl} from './remote-mcp-bridge/activity-log.mjs';
 
 const ROOT=path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_VERSION=JSON.parse((await fs.readFile(path.join(ROOT,'package.json'),'utf8')).replace(String.fromCharCode(0xFEFF), '')).version;
@@ -39,6 +40,7 @@ const ACTIVITY_FILE=path.join(STORE,'activity.jsonl');
 const EVENT_FILE=path.join(STORE,'dashboard-events.jsonl');
 const API_REQUEST_LOG_FILE=path.join(STORE,'api-requests.jsonl');
 const LOG_CLEAR_FILE=path.join(STORE,'live-log-cleared-at.json');
+const BRIDGE_TOOLS_FILE=path.join(STORE,'bridge-tools.json');
 const BRIDGE_ENTRY=path.join(ROOT,'remote-mcp-bridge','index.mjs');
 const BRIDGE_COMMAND='"'+process.execPath.replace(/\\/g,'/')+'" "'+BRIDGE_ENTRY.replace(/\\/g,'/')+'"';
 const SERENA_EXE=path.join(os.homedir(),'.local','bin','serena.exe');
@@ -713,6 +715,15 @@ async function latencySummary(){
   const tunnelEstimate=endToEnd.avgMs!==null&&bridgeAvg!==null?Math.max(0,endToEnd.avgMs-bridgeAvg):null;
   return{window:'last_60_minutes',bridge:{count:durations.length,avgMs:bridgeAvg,p50Ms:percentile(.5),p95Ms:percentile(.95)},byRoute,byTool,tunnel:{avgMs:tunnelEstimate,estimated:true},endToEnd:{...endToEnd,source:'tunnel-client metrics',scope:'since process start'},pollToResponse,updatedAt:new Date().toISOString(),note:'Per-tool and route latency is measured at the Bridge boundary. Serena tools are local child-process stdio calls, not proof of internet upstream latency. Tunnel estimate is aggregate and not sample-correlated.'};
 }
+async function toolCatalog(){
+  try{
+    const value=JSON.parse(await fs.readFile(BRIDGE_TOOLS_FILE,'utf8'));
+    const pid=Number(value?.pid);
+    if(!Number.isInteger(pid))return{ready:false,tools:[],upstreams:[]};
+    try{process.kill(pid,0);}catch{return{ready:false,tools:[],upstreams:[]};}
+    return{ready:true,pid,updatedAt:value.updatedAt,tools:Array.isArray(value.tools)?value.tools:[],upstreams:Array.isArray(value.upstreams)?value.upstreams:[]};
+  }catch{return{ready:false,tools:[],upstreams:[]};}
+}
 async function status(){
   const tunnelId=await getTunnelId();
   const tunnelListening=await probe(TUNNEL_PORT);
@@ -857,7 +868,7 @@ const app=http.createServer(async(req,res)=>{
     const endpoint=String(req.url||'').split('?')[0].slice(0,200);
     res.once('finish',()=>{
       const entry={at:new Date().toISOString(),requestId,method:String(req.method||'').slice(0,12),endpoint,sourceIp:socketAddress,clientInstanceId:String(req.headers['x-td-client-id']||'').slice(0,80),activityAt:String(req.headers['x-td-activity-at']||'').slice(0,40),userAgent:String(req.headers['user-agent']||'(missing)').slice(0,300),origin:String(req.headers.origin||'').slice(0,200),referer:String(req.headers.referer||'').slice(0,300),statusCode:Number(res.statusCode)||0,durationMs:Date.now()-started};
-      fs.mkdir(STORE,{recursive:true}).then(()=>fs.appendFile(API_REQUEST_LOG_FILE,JSON.stringify(entry)+String.fromCharCode(10),'utf8')).then(()=>{if(req.method!=='GET'&&endpoint!=='/api/ai/activity')scheduleLogUpdate();}).catch(()=>{});
+      appendRotatingJsonl(API_REQUEST_LOG_FILE,JSON.stringify(entry)+String.fromCharCode(10)).then(()=>{if(req.method!=='GET'&&endpoint!=='/api/ai/activity')scheduleLogUpdate();}).catch(()=>{});
     });
   }
   if(!allowed(req))return send(res,403,{error:'Local access only'});
@@ -909,6 +920,7 @@ const app=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&req.url==='/api/ai/activity')return send(res,200,{jobs:aiActivityJobs.map(publicAIActivityJob)});
     if(req.method==='POST'&&req.url==='/api/ai/activity'){const b=await readBody(req);if(!b.event||b.event.category!=='mcp')return send(res,400,{error:'MCP log event required'});try{return send(res,202,{ok:true,job:await enqueueAIActivity(b.event)});}catch(error){const reason=String(error?.message||'AI Activity unavailable').replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[REDACTED]').slice(0,200);return send(res,502,{available:false,reason,error:reason});}}
     if(req.method==='GET'&&req.url==='/api/claude/status'){const bridge=await claudeBridgeSupervisor.status(),tokenPath=path.join(STORE,'claude-connector-token.txt');const tokenConfigured=await fs.access(tokenPath).then(()=>true).catch(()=>false);return send(res,200,{...bridge,localOnly:true,tokenConfigured,tokenPath});}
+    if(req.method==='GET'&&req.url==='/api/tools')return send(res,200,await toolCatalog());
     if(req.method==='GET'&&req.url==='/api/status')return send(res,200,await status());
     if(req.method==='GET'&&req.url==='/api/tunnels')return send(res,200,{items:await multiTunnel.list()});
     if(req.method==='POST'&&req.url==='/api/tunnels'){const b=await readBody(req);return send(res,201,{ok:true,item:await multiTunnel.create(b)});}

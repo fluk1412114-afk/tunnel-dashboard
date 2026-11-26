@@ -16,7 +16,6 @@ The target PC does not need Node.js because the Node.js 22 LTS runtime and Bridg
 
 ## Guides
 
-- [TD Master Blueprint v1.0](docs/TD-MASTER-BLUEPRINT-v1.0.md) — product vision, current baseline, target architecture, security, data, roadmap and governance.
 - [คู่มือติดตั้งและใช้งานภาษาไทย](docs/MULTI-TUNNEL-USER-GUIDE.md)
 - [Multi-Tunnel architecture and delivery plan](docs/MULTI-TUNNEL-ARCHITECTURE.md) — implementation status, isolation rules, and remaining verification.
 

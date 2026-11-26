@@ -52,6 +52,16 @@ test('AI and Tunnel keys use separate inputs with their own save actions', () =>
   assert.doesNotMatch(ui, /\$\('#saveKey'\)\.onclick[\s\S]{0,200}#aiActivityApiKey/);
 });
 
+test('Theme tokens define every variable the UI consumes', () => {
+  const block = ui.match(/<style id="td-theme-tokens">([\s\S]*?)<\/style>/);
+  assert.ok(block, 'theme token block must exist');
+  for (const name of ['--text', '--muted', '--card', '--surface', '--border', '--line', '--accent']) {
+    assert.match(block[1], new RegExp(name + ':var\\(--td-'));
+  }
+  assert.match(block[1], /--td-accent-soft:#15352d/);
+  assert.match(block[1], /--td-muted:#5f6975!important/);
+});
+
 test('Serena and uv install buttons resolve their accent colour in both themes', () => {
   assert.doesNotMatch(ui, /var\(--td-anthro-accent\)/);
   assert.match(ui, /#installSerena,#installUv\{[^}]*var\(--td-anthro-accent,#1e4d86\)/);

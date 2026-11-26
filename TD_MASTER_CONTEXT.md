@@ -27,7 +27,6 @@ Do not describe planned capabilities as already implemented. The source code and
 - `apps/desktop/`: Tauri 2 desktop-shell prototype/build area. Verify current release/build status before claiming it is the production runtime.
 - `scripts/`: Windows startup, packaging, watchdog and maintenance scripts.
 - Root `AGENTS.md`: mandatory repository-specific development rules.
-- `docs/TD-MASTER-BLUEPRINT-v1.0.md`: detailed product vision, architecture baseline, security boundaries, roadmap and known gaps.
 - `README.md`: installation, operation, architecture, storage and security guidance.
 
 Runtime flow (high level):
@@ -54,7 +53,7 @@ The repository is Windows x64 focused. A portable release includes a Node.js run
 The repository documentation describes these as implemented or present in the codebase (the live state still needs verification before making operational claims):
 - Shared Dashboard UI and local Node.js backend/API.
 - Legacy Default Tunnel lifecycle, health checks, reconnect and watchdog behavior.
-- Multi-Tunnel foundation and initial UI; true two-instance live end-to-end concurrency has been identified as a verification gap in the blueprint.
+- Multi-Tunnel foundation and initial UI; true two-instance live end-to-end concurrency still requires verification; inspect current tests and runtime status.
 - Remote MCP Bridge and local MCP tools.
 - Serena MCP integration, subject to local installation and workspace configuration.
 - Native/local operations including filesystem, PowerShell, desktop and browser automation tools.
@@ -70,7 +69,7 @@ Known or planned capabilities that must not be presented as complete without che
 - Secure multi-node network, remote administration and cross-node routing.
 - Full concurrent Multi-Tunnel E2E verification and clean-machine installer validation.
 
-For the freshest status, inspect the relevant code, tests, release workflow and blueprint execution log.
+For the freshest status, inspect the relevant code, tests, release workflow and recent verified changes.
 
 ## 5. Development rules (mandatory)
 
@@ -111,7 +110,7 @@ A degraded Bridge/Serena state is not automatically a reason to stop a healthy T
 ## 8. How an AI collaborator should onboard
 
 Before making changes:
-1. Read this file, root `AGENTS.md`, `README.md`, and `docs/TD-MASTER-BLUEPRINT-v1.0.md`.
+1. Read this file, root `AGENTS.md`, `README.md`, and the focused technical documentation relevant to the task.
 2. Inspect the current branch, working tree and recent commits.
 3. Map the relevant frontend, backend, Bridge, scripts, tests and configuration for the requested task.
 4. Distinguish implemented, partial, planned and unverified behavior.
@@ -144,8 +143,7 @@ When sources disagree, use this order:
 1. Current source code, tests and actual runtime behavior.
 2. Root `AGENTS.md` for development constraints.
 3. Current README and focused technical docs.
-4. `docs/TD-MASTER-BLUEPRINT-v1.0.md` for product direction and recorded baseline/gaps.
-5. This context file for quick onboarding.
-6. Older chat history or assumptions.
+4. This context file for shared project orientation; validate all status claims against current code and runtime.
+5. Older chat history or assumptions.
 
 Update this file when a material architecture, security boundary, core workflow or feature-status change is verified. Keep it concise; put detailed specifications in focused docs and link them here. Never update status based only on an intention or unverified claim.

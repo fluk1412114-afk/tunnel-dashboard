@@ -1609,6 +1609,28 @@ body[data-theme] .local-tag span,body[data-theme] .local-tag strong{font-size:11
 body[data-theme] .local-tag strong{color:var(--td-text)!important}
 body[data-theme="dark"] :is(.btn-secondary,.ctx-reset){background:var(--td-soft)!important;color:var(--td-text)!important;border-color:var(--td-border)!important}
 body[data-theme="dark"] .live-log-panel.primary-live-log .ctx-meter button{background:var(--td-soft)!important;color:var(--td-text)!important;border-color:var(--td-border)!important}
+/* Airier rhythm: wider outer cards, softer corners and larger gaps everywhere. */
+body[data-theme]{--td-radius:16px;--td-radius-sm:12px}
+body[data-theme] .shell{padding:26px clamp(16px,2.4vw,34px) 40px!important}
+body[data-theme] .page-panel{gap:22px!important}
+body[data-theme] :is(.page-panel.active>.card,#page-overview>section.card,#page-usage>.card,#page-tools>.card,#page-processes>.card){padding:26px!important;border-radius:16px!important}
+body[data-theme] :is(.card,details){border-radius:16px!important}
+body[data-theme] :is(.settings-grid,#page-overview .settings-grid){gap:16px!important}
+body[data-theme] :is(.section-heading,.page-panel .section-heading){margin-bottom:16px!important}
+body[data-theme] .ai-setting-panel{padding:16px!important;border-radius:12px!important}
+@media(max-width:760px){
+ body[data-theme] .shell{padding:14px 14px 28px!important}
+ body[data-theme] .page-panel{gap:16px!important}
+ body[data-theme] :is(.page-panel.active>.card,#page-overview>section.card,#page-usage>.card,#page-tools>.card,#page-processes>.card){padding:18px!important;border-radius:14px!important}
+ body[data-theme] :is(.card,details){border-radius:14px!important}
+ body[data-theme] :is(.settings-grid,#page-overview .settings-grid){gap:14px!important}
+ body[data-theme] .ai-setting-panel{padding:14px!important}
+}
+@media(max-width:520px){
+ body[data-theme] .shell{padding:12px 12px 24px!important}
+ body[data-theme] .page-panel{gap:14px!important}
+ body[data-theme] :is(.page-panel.active>.card,#page-overview>section.card,#page-usage>.card){padding:16px!important}
+}
 </style>
 </body>
 </html>

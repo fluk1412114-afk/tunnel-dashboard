@@ -52,6 +52,11 @@ test('AI and Tunnel keys use separate inputs with their own save actions', () =>
   assert.doesNotMatch(ui, /\$\('#saveKey'\)\.onclick[\s\S]{0,200}#aiActivityApiKey/);
 });
 
+test('Serena and uv install buttons resolve their accent colour in both themes', () => {
+  assert.doesNotMatch(ui, /var\(--td-anthro-accent\)/);
+  assert.match(ui, /#installSerena,#installUv\{[^}]*var\(--td-anthro-accent,#1e4d86\)/);
+});
+
 test('Live Log collapses repeated events and the empty chat card stays compact', () => {
   assert.match(ui, /id="logCollapse"/);
   assert.match(ui, /repeatCount/);

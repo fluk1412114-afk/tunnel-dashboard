@@ -85,6 +85,15 @@ Read and follow root `AGENTS.md` before editing. Key requirements:
 9. Be precise about what was tested and what was not. Never claim visual inspection or runtime verification that did not occur.
 10. The project owner has final authority. Do not publish releases or make destructive changes without explicit authorization.
 
+### Ponytail development skill
+
+- Unified project-local skill: `.agents/skills/ponytail/SKILL.md`.
+- AI collaborators should read and follow it for coding tasks when the host supports project-local skills.
+- Default behavior is **Full**: make the smallest complete change, inspect affected callers and update focused checks/docs as needed.
+- Available levels: `/ponytail lite`, `/ponytail full`, `/ponytail ultra`, and `/ponytail off`.
+- Read-only actions: `/ponytail review`, `/ponytail audit`, `/ponytail debt`, `/ponytail gain`, and `/ponytail help`.
+- Host slash-command support varies. Do not claim a command is available unless verified; the skill file defines the behavior.
+
 ## 6. Performance and UX priorities
 
 Keep TD lightweight while retaining functionality:

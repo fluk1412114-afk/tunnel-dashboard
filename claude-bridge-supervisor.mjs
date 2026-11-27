@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 export function createClaudeBridgeSupervisor({
-  entry, root, dataRoot, serenaExe, project, logFile,
+  entry, root, dataRoot, serenaExe, serenaEnabled = () => true, project, logFile,
   nodePath = process.execPath, host = process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP_HOST || '127.0.0.1',
   port = Number(process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP_PORT || 38472), instanceId = 'legacy',
   enabled = process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP !== '0', skipHandover = false, skipEdgeListener = false,
@@ -70,6 +70,7 @@ export function createClaudeBridgeSupervisor({
             ...process.env,
             TUNNEL_DASHBOARD_PROJECT: typeof project === 'function' ? await project() : project,
             TUNNEL_DASHBOARD_SERENA_EXE: serenaExe,
+            TUNNEL_DASHBOARD_SERENA_ENABLED: (typeof serenaEnabled === 'function' ? await serenaEnabled() : serenaEnabled) ? '1' : '0',
             TUNNEL_DASHBOARD_DATA_DIR: dataRoot,
             TUNNEL_DASHBOARD_INSTANCE_ID: instanceId,
             TUNNEL_DASHBOARD_CLAUDE_HTTP: enabled ? '1' : '0',

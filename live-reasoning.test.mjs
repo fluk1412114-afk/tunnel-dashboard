@@ -4,6 +4,10 @@ import { readFile } from 'node:fs/promises';
 
 const server = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
 const ui = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+const upstreams = await readFile(new URL('./remote-mcp-bridge/upstreams.mjs', import.meta.url), 'utf8');
+const bridge = await readFile(new URL('./remote-mcp-bridge/index.mjs', import.meta.url), 'utf8');
+const desktop = await readFile(new URL('./apps/desktop/src-tauri/src/main.rs', import.meta.url), 'utf8');
+const launcher = await readFile(new URL('./scripts/Start-Dashboard.ps1', import.meta.url), 'utf8');
 
 test('AI Reasoning coalesces queued MCP events and deduplicates repeated events', () => {
   const start=server.indexOf('async function enqueueAIActivity(event)');
@@ -77,7 +81,8 @@ test('Serena and uv install buttons resolve their accent colour in both themes',
 test('Live Log collapses repeated events and the empty chat card stays compact', () => {
   assert.match(ui, /id="logCollapse"/);
   assert.match(ui, /repeatCount/);
-  assert.match(ui, /for\(const item of collapsed\)/);
+  assert.match(ui, /const visibleRows=collapsed\.slice\(0,200\)/);
+  assert.match(ui, /for\(const item of visibleRows\)/);
   assert.match(ui, /:not\(:has\(\.td-chat-transcript > \*\)\)/);
 });
 
@@ -120,8 +125,64 @@ test('AI Reasoning does not re-enqueue historical MCP logs after syncing jobs', 
 });
 test('AI activity enqueue does not trigger a redundant Live Log scan and batches log updates', () => {
   assert.ok(server.includes("if(req.method!=='GET'&&endpoint!=='/api/ai/activity')scheduleLogUpdate();"));
-  assert.ok(server.includes(`let logUpdateTimer=null;function scheduleLogUpdate(){if(logUpdateTimer)return;logUpdateTimer=setTimeout(()=>{logUpdateTimer=null;pushUpdate('logs');},250);logUpdateTimer.unref?.();}`));
+  assert.ok(server.includes(`let logUpdateTimer=null;function scheduleLogUpdate(){if(!sseClients.size||logUpdateTimer)return;logUpdateTimer=setTimeout(()=>{logUpdateTimer=null;if(sseClients.size)pushUpdate('logs');},800);logUpdateTimer.unref?.();}`));
 });
+test('Live Log caps visible rows and the live indicator does not animate continuously', () => {
+  assert.ok(ui.includes('const visibleRows=collapsed.slice(0,200)'));
+  assert.doesNotMatch(ui, /animation:livePulse/);
+  assert.doesNotMatch(ui, /@keyframes livePulse/);
+});
+
+test('Live Activity prepends only new rows, skips unchanged renders, and caps the DOM', () => {
+  assert.match(ui, /function createLiveActivityRow\(item\)/);
+  assert.match(ui, /box\.insertBefore\(fragment,box\.firstChild\)/);
+  assert.match(ui, /while\(box\.children\.length>visibleRows\.length\)/);
+  assert.match(ui, /nextKeys\.every\(\(key,index\)=>key===liveRenderedKeys\[index\]\)\)return/);
+});
+
+test('Live Log incrementally reads JSONL and parses only appended records after initialization', () => {
+  assert.match(server, /const jsonlRecordReader=createJsonlRecordReader\(\)/);
+  assert.match(server, /async function readJsonlRecords\(file,maxBytes,maxRecords\)/);
+  const live=server.slice(server.indexOf('async function liveLogs()'),server.indexOf('async function usageSummary()'));
+  assert.match(live, /readJsonlRecords\(ACTIVITY_FILE,2\*1024\*1024,1200\)/);
+  assert.doesNotMatch(live, /readTailText\(/);
+});
+
+test('Health checks slow down without viewers and return to 15 seconds with an SSE viewer', () => {
+  assert.match(server, /setTimeout\(runHealthCheck,sseClients\.size\?15000:30000\)/);
+  assert.match(server, /sseClients\.add\(res\);scheduleHealthCheck\(\)/);
+  assert.match(server, /sseClients\.delete\(res\);scheduleHealthCheck\(\)/);
+});
+
+test('Serena is optional without changing the default enabled behavior', () => {
+  assert.match(server, /serenaEnabled:saved\.serenaEnabled!==false/);
+  assert.match(server, /TUNNEL_DASHBOARD_SERENA_ENABLED/);
+  assert.match(upstreams, /if \(process\.env\.TUNNEL_DASHBOARD_SERENA_ENABLED !== '0'\)/);
+  assert.match(bridge, /: toolDefinitions\.length/);
+  assert.match(server, /async function bridgeStatusReady\(v\)/);
+});
+
+test('Archived logs require explicit preview and confirmation before deletion', () => {
+  assert.match(server, /async function previewLogArchives\(retentionDays=30\)/);
+  assert.match(server, /body\.confirm!==true/);
+  assert.match(server, /name\.startsWith\('activity\.'\)/);
+  assert.match(ui, /id="logRetentionDays"/);
+  assert.match(ui, /id="previewArchives"/);
+  assert.match(ui, /id="cleanArchives"/);
+  assert.match(ui, /confirm\('ยืนยันลบ/);
+});
+
+test('System Tray is opt-in and closing without it exits the desktop shell safely', () => {
+  assert.match(desktop, /fn tray_enabled\(\) -> bool/);
+  assert.match(desktop, /if tray_active \{/);
+  assert.match(desktop, /shutdown_backend\(&app\)/);
+  assert.match(ui, /id="trayEnabled"/);
+  assert.match(launcher, /\$TrayEnabled = \$false/);
+  assert.match(launcher, /if \(\$TrayEnabled -and/);
+  assert.match(server, /function stopTrayController\(\)/);
+  assert.match(server, /Get-CimInstance Win32_Process/);
+});
+
 test('AI Reasoning skips unchanged DOM renders and duplicate queue renders', () => {
   const start=ui.indexOf('function applyAIActivityJobs(jobs)');
   const end=ui.indexOf('async function syncAIActivityJobs()',start);
@@ -144,7 +205,7 @@ test('Live Log displays raw events regardless of AI provider connection state', 
 
 
 test('Terminal Live Log uses the supplied log-command-entry layout and newest-first ordering', () => {
-  const start=ui.indexOf('function renderLiveActivity(){');
+  const start=ui.indexOf('function createLiveActivityRow(item){');
   const end=ui.indexOf("$('#logCategory')?.addEventListener",start);
   const render=ui.slice(start,end);
   assert.ok(start>=0&&end>start);
@@ -166,4 +227,42 @@ test('Raw Live Log sorts all entries newest first instead of reversing the API r
   assert.ok(render.includes('cachedLogs.slice().sort((a,b)=>'));
   assert.ok(render.includes('return atB-atA'));
   assert.ok(!render.includes('cachedLogs.slice().reverse()'));
+});
+
+const dashboardBaseUrl = process.env.TD_TEST_BASE_URL || 'http://127.0.0.1:3211';
+let dashboardHttpAvailable = false;
+try {
+  const response = await fetch(`${dashboardBaseUrl}/api/settings`, { signal: AbortSignal.timeout(1500) });
+  dashboardHttpAvailable = response.ok;
+} catch {}
+
+test('HTTP /api/settings accepts ordinary settings updates without a destructive-action confirmation', { skip: !dashboardHttpAvailable }, async () => {
+  const currentResponse = await fetch(`${dashboardBaseUrl}/api/settings`);
+  assert.equal(currentResponse.status, 200);
+  const current = await currentResponse.json();
+  assert.ok(current.settings);
+  assert.ok([7, 30].includes(current.settings.retentionDays));
+
+  const response = await fetch(`${dashboardBaseUrl}/api/settings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(current.settings),
+  });
+  assert.equal(response.status, 200);
+  const saved = await response.json();
+  assert.equal(saved.ok, true);
+  assert.deepEqual(saved.settings, current.settings);
+});
+
+test('HTTP /api/logs/archives/clean rejects requests unless confirm is exactly true', { skip: !dashboardHttpAvailable }, async () => {
+  for (const body of [{}, { confirm: false }, { confirm: 'true' }, { confirm: 1 }]) {
+    const response = await fetch(`${dashboardBaseUrl}/api/logs/archives/clean`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 500);
+    const result = await response.json();
+    assert.match(result.error, /Explicit confirmation is required/);
+  }
 });

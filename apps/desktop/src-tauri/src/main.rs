@@ -28,6 +28,10 @@ struct BackendState {
     child: Mutex<Option<Child>>,
 }
 
+struct TrayState {
+    enabled: bool,
+}
+
 fn backend_root(app: &AppHandle) -> Result<PathBuf, String> {
     // In installed Windows builds, resolve resources relative to the actual EXE first.
     // This avoids relying on resource_dir() returning the NSIS install directory.
@@ -276,54 +280,58 @@ fn reveal_dashboard(app: &AppHandle) {
     }
 }
 
+fn tray_enabled() -> bool {
+    let appdata = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    fs::read_to_string(appdata.join("TunnelDashboard").join("tray-enabled.txt"))
+        .map(|value| value.trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             reveal_dashboard(app);
         }))
         .setup(|app| {
-            let open = MenuItem::with_id(app, "open", "Open Dashboard", true, None::<&str>)?;
-            let exit = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &exit])?;
-            let mut tray = TrayIconBuilder::new()
-                .menu(&menu)
-                .tooltip("Tunnel Dashboard - Running in background")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => {
-                        reveal_dashboard(app);
-                    }
-                    "exit" => match shutdown_backend(app) {
-                        Ok(()) => app.exit(0),
-                        Err(error) => {
-                            if let Some(window) = app.get_webview_window("main") {
-                                let message = error.replace('\\', "\\\\").replace('\'', "\\'");
-                                let _ = window.show();
-                                let _ = window.eval(&format!("alert('{}')", message));
-                            }
+            let tray_active = tray_enabled();
+            app.manage(TrayState { enabled: tray_active });
+            if tray_active {
+                let open = MenuItem::with_id(app, "open", "Open Dashboard", true, None::<&str>)?;
+                let exit = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&open, &exit])?;
+                let mut tray = TrayIconBuilder::new()
+                    .menu(&menu)
+                    .tooltip("Tunnel Dashboard - Running in background")
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "open" => reveal_dashboard(app),
+                        "exit" => match shutdown_backend(app) {
+                            Ok(()) => app.exit(0),
+                            Err(error) => eprintln!("Could not shut down Dashboard cleanly: {error}"),
+                        },
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
+                            reveal_dashboard(&tray.app_handle());
                         }
-                    },
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        ..
-                    } = event
-                    {
-                        let app = tray.app_handle();
-                        reveal_dashboard(&app);
-                    }
-                });
-            if let Some(icon) = app.default_window_icon() {
-                tray = tray.icon(icon.clone());
+                    });
+                if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
+                tray.build(app)?;
             }
-            tray.build(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                if window.app_handle().state::<TrayState>().enabled {
+                    let _ = window.hide();
+                } else {
+                    let app = window.app_handle().clone();
+                    thread::spawn(move || {
+                        let _ = shutdown_backend(&app);
+                        app.exit(0);
+                    });
+                }
             }
         })
         .manage(BackendState::default())

@@ -123,6 +123,7 @@ async function attachUpstream(server, definition) {
 }
 
 export async function registerUpstreamTools(server) {
+  if (process.env.TUNNEL_DASHBOARD_SERENA_ENABLED !== '0') {
   await attachUpstream(server, {
     key: 'serena',
     label: 'Serena',
@@ -136,6 +137,9 @@ export async function registerUpstreamTools(server) {
     ],
     cwd: PROJECT
   });
+  } else {
+    upstreamStatuses.push({ name: 'Serena', connected: false, tools: 0, disabled: true });
+  }
 
   server.registerTool('upstream_status', {
     title: 'Upstream MCP status',

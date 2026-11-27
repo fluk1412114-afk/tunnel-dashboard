@@ -153,6 +153,7 @@ try {
             'server.mjs',
             'claude-bridge-supervisor.mjs',
             'ai-collaboration.mjs',
+            'incremental-jsonl.mjs',
             'package.json',
             'Start-Dashboard.bat',
             'scripts/Start-Dashboard.ps1',

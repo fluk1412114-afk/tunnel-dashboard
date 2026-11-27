@@ -391,10 +391,11 @@ const startupStatusFile = process.env.TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE;
 const startupId = process.env.TUNNEL_DASHBOARD_STARTUP_ID;
 if (startupStatusFile && startupId) {
   const upstreams = getUpstreamStatuses();
-  const toolsCount = upstreams.reduce((sum, item) => sum + (Number(item.tools) || 0), 0);
+  const serenaEnabled = process.env.TUNNEL_DASHBOARD_SERENA_ENABLED !== '0';
   const serena = upstreams.find(item => item.name === 'Serena');
-  const ready = Boolean(serena?.connected && Number(serena.tools) > 0 && toolsCount > 0);
-  const status = { startupId, bridgePid: process.pid, ready, toolsCount, upstreams, readyAt: new Date().toISOString(), ...(ready ? {} : { error: serena?.error || 'Serena returned no MCP tools.' }) };
+  const toolsCount = serenaEnabled ? upstreams.reduce((sum, item) => sum + (Number(item.tools) || 0), 0) : toolDefinitions.length;
+  const ready = serenaEnabled ? Boolean(serena?.connected && Number(serena.tools) > 0 && toolsCount > 0) : toolDefinitions.length > 0;
+  const status = { startupId, bridgePid: process.pid, ready, toolsCount, upstreams, serenaEnabled, readyAt: new Date().toISOString(), ...(ready ? {} : { error: serenaEnabled ? (serena?.error || 'Serena returned no MCP tools.') : 'Bridge has no registered MCP tools.' }) };
   const temporary = startupStatusFile + '.tmp-' + process.pid;
   await fs.writeFile(temporary, JSON.stringify(status), 'utf8');
   await fs.rename(temporary, startupStatusFile);

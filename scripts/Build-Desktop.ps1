@@ -50,6 +50,7 @@ foreach ($required in @(
     'multi-tunnel.mjs',
     'claude-bridge-supervisor.mjs',
     'ai-collaboration.mjs',
+    'incremental-jsonl.mjs',
     'remote-mcp-bridge/index.mjs',
     'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json'
 )) {
@@ -66,6 +67,8 @@ Copy-Item -LiteralPath (Join-Path $portableStage 'index.html') -Destination $tem
 Copy-Item -LiteralPath (Join-Path $portableStage 'package.json') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'multi-tunnel.mjs') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'claude-bridge-supervisor.mjs') -Destination $tempResource
+Copy-Item -LiteralPath (Join-Path $portableStage 'ai-collaboration.mjs') -Destination $tempResource
+Copy-Item -LiteralPath (Join-Path $portableStage 'incremental-jsonl.mjs') -Destination $tempResource
 $runtimeResource = Join-Path $tempResource 'runtime'
 $bridgeResource = Join-Path $tempResource 'remote-mcp-bridge'
 New-Item -ItemType Directory -Force -Path $runtimeResource,$bridgeResource | Out-Null

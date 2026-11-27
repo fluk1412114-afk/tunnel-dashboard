@@ -140,10 +140,18 @@ if (-not $ready) {
     ) -join [Environment]::NewLine
     throw "Dashboard health/UI did not become ready on $Base within $ReadinessTimeoutSeconds seconds. Browser was not opened.`n$diagnostic"
 }
-# Keep a lightweight Windows notification-area controller available while the browser is open.
 $TrayScript = Join-Path $PSScriptRoot 'TunnelDashboard-Tray.ps1'
-if (Test-Path -LiteralPath $TrayScript -PathType Leaf) {
+$AppDataRoot = if ($env:APPDATA) { $env:APPDATA } else { Join-Path $env:USERPROFILE 'AppData\Roaming' }
+$TrayPreference = Join-Path (Join-Path $AppDataRoot 'TunnelDashboard') 'tray-enabled.txt'
+$TrayEnabled = $false
+if (Test-Path -LiteralPath $TrayPreference -PathType Leaf) {
+    $TrayEnabled = ([string](Get-Content -LiteralPath $TrayPreference -Raw -ErrorAction SilentlyContinue)).Trim() -eq 'true'
+}
+if ($TrayEnabled -and (Test-Path -LiteralPath $TrayScript -PathType Leaf)) {
     Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-STA','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"' + $TrayScript + '"')) -WindowStyle Hidden | Out-Null
+    Write-Output 'System Tray controller started (enabled in Dashboard settings).'
+} else {
+    Write-Output 'System Tray controller skipped (opt-in setting is disabled).'
 }
 Start-Process $Base
 Write-Output "Dashboard is healthy: $Base"

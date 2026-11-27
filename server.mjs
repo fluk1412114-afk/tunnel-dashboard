@@ -10,6 +10,7 @@ import {createTunnelManager} from './multi-tunnel.mjs';
 import {createClaudeBridgeSupervisor} from './claude-bridge-supervisor.mjs';
 import {createAICollaboration} from './ai-collaboration.mjs';
 import {appendRotatingJsonl} from './remote-mcp-bridge/activity-log.mjs';
+import {createJsonlRecordReader} from './incremental-jsonl.mjs';
 
 const ROOT=path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_VERSION=JSON.parse((await fs.readFile(path.join(ROOT,'package.json'),'utf8')).replace(String.fromCharCode(0xFEFF), '')).version;
@@ -46,8 +47,10 @@ const BRIDGE_COMMAND='"'+process.execPath.replace(/\\/g,'/')+'" "'+BRIDGE_ENTRY.
 const SERENA_EXE=path.join(os.homedir(),'.local','bin','serena.exe');
 const UV_EXE=path.join(os.homedir(),'.local','bin','uv.exe');
 const SERENA_CONFIG=path.join(STORE,'serena-project.json');
+const DASHBOARD_SETTINGS_FILE=path.join(STORE,'dashboard-settings.json');
+const TRAY_ENABLED_FILE=path.join(STORE,'tray-enabled.txt');
 const multiTunnel=createTunnelManager({store:STORE,localStore:LOCAL_STORE,legacyProfile:PROFILE,legacyCredential:CREDENTIAL,tunnelExe:EXE,bridgeCommand:BRIDGE_COMMAND,project:getSerenaProject,serenaExe:SERENA_EXE,legacyStartupId:()=>startupId});
-const claudeBridgeSupervisor=createClaudeBridgeSupervisor({entry:BRIDGE_ENTRY,root:ROOT,dataRoot:STORE,serenaExe:SERENA_EXE,project:getSerenaProject,logFile:path.join(STORE,'logs','claude-mcp-bridge.log'),isTunnelReady:async()=>{if(await probe(TUNNEL_PORT))return true;try{return (await multiTunnel.list()).some(item=>item.running);}catch{return false;}}});
+const claudeBridgeSupervisor=createClaudeBridgeSupervisor({entry:BRIDGE_ENTRY,root:ROOT,dataRoot:STORE,serenaExe:SERENA_EXE,serenaEnabled:isSerenaEnabled,project:getSerenaProject,logFile:path.join(STORE,'logs','claude-mcp-bridge.log'),isTunnelReady:async()=>{if(await probe(TUNNEL_PORT))return true;try{return (await multiTunnel.list()).some(item=>item.running);}catch{return false;}}});
 let serenaInstallState='idle',serenaInstallStage='idle',serenaInstallMessage='',serenaInstallPromise=null;
 let uvInstallState='idle',uvInstallMessage='',uvInstallPromise=null;
 
@@ -62,10 +65,16 @@ async function saveReconnectPreference(){await fs.mkdir(STORE,{recursive:true});
 async function loadReconnectPreference(){try{const saved=JSON.parse(await fs.readFile(RECONNECT_FILE,'utf8'));autoReconnectEnabled=saved.enabled===true;}catch{autoReconnectEnabled=false;}}
 function cancelReconnect(){if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}reconnecting=false;reconnectAttempt=0;}
 async function setStartupStage(stage,detail=''){startupStage=stage;startupDetail=String(detail||'');if(!startupId)startupId=randomUUID();await fs.mkdir(STORE,{recursive:true});const tmp=STARTUP_STATE_FILE+'.tmp-'+process.pid;await fs.writeFile(tmp,JSON.stringify({startupId,stage,detail:startupDetail,updatedAt:new Date().toISOString()}),'utf8');await fs.rename(tmp,STARTUP_STATE_FILE);pushUpdate('status');}
+async function readDashboardSettings(){let saved={};try{saved=JSON.parse(await fs.readFile(DASHBOARD_SETTINGS_FILE,'utf8'));}catch{}return{serenaEnabled:saved.serenaEnabled!==false,retentionDays:[7,30].includes(Number(saved.retentionDays))?Number(saved.retentionDays):30,trayEnabled:saved.trayEnabled===true};}
+async function applyDashboardSettings(settings){process.env.TUNNEL_DASHBOARD_SERENA_ENABLED=settings.serenaEnabled?'1':'0';await fs.mkdir(STORE,{recursive:true});const tmp=DASHBOARD_SETTINGS_FILE+'.tmp-'+process.pid;await fs.writeFile(tmp,JSON.stringify({...settings,updatedAt:new Date().toISOString()}),'utf8');await fs.rename(tmp,DASHBOARD_SETTINGS_FILE);await fs.writeFile(TRAY_ENABLED_FILE,settings.trayEnabled?'true':'false','utf8');if(!settings.trayEnabled)stopTrayController();}
+function stopTrayController(){if(process.platform!=='win32')return;const target=path.join(ROOT,'scripts','TunnelDashboard-Tray.ps1').replace(/'/g,"''"),command=String.raw`$target=[IO.Path]::GetFullPath('${target}');Get-CimInstance Win32_Process | Where-Object { if($_.Name -ne 'powershell.exe' -or -not $_.CommandLine -or $_.ProcessId -eq $PID){return};$filePos=$_.CommandLine.IndexOf('-File ',[StringComparison]::OrdinalIgnoreCase);$pathPos=$_.CommandLine.IndexOf($target,[StringComparison]::OrdinalIgnoreCase);$filePos -ge 0 -and $pathPos -gt $filePos } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;try{execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{windowsHide:true,stdio:'ignore',timeout:5000});}catch{}}
+async function previewLogArchives(retentionDays=30){const cutoff=Date.now()-retentionDays*86400000,files=[];let allBytes=0,eligibleBytes=0;try{for(const name of await fs.readdir(STORE)){if(!name.startsWith('activity.')||!name.endsWith('.jsonl')||!/^[0-9]{4}/.test(name.slice(9)))continue;const full=path.join(STORE,name),stat=await fs.stat(full).catch(()=>null);if(!stat?.isFile())continue;allBytes+=stat.size;if(stat.mtimeMs<cutoff){eligibleBytes+=stat.size;files.push({name,size:stat.size,modifiedAt:stat.mtime.toISOString()});}}}catch{}return{retentionDays,archiveCount:files.length,deleteCount:files.length,totalBytes:eligibleBytes,totalBytesAllArchives:allBytes,files};}
+async function isSerenaEnabled(){return (await readDashboardSettings()).serenaEnabled;}
 async function readBridgeStatus(){try{const v=JSON.parse(await fs.readFile(BRIDGE_STATUS_FILE,'utf8'));if(!startupId||v.startupId!==startupId||!Number.isInteger(Number(v.bridgePid)))return null;try{process.kill(Number(v.bridgePid),0);}catch{return null;}return v;}catch{return null;}}
-async function isBridgeReady(){const v=await readBridgeStatus();return !!(v?.ready===true&&Number(v.toolsCount)>0&&Array.isArray(v.upstreams)&&v.upstreams.some(x=>x.name==='Serena'&&x.connected===true&&Number(x.tools)>0));}
+async function bridgeStatusReady(v){if(!(v?.ready===true&&Number(v.toolsCount)>0))return false;if(await isSerenaEnabled())return Array.isArray(v.upstreams)&&v.upstreams.some(x=>x.name==='Serena'&&x.connected===true&&Number(x.tools)>0);return true;}
+async function isBridgeReady(){return bridgeStatusReady(await readBridgeStatus());}
 async function isTunnelFullyReady(){return await probe(TUNNEL_PORT,'/readyz',5000)&&await isBridgeReady();}
-async function waitForBridgeReady(timeoutMs=90000){const end=Date.now()+timeoutMs;while(Date.now()<end){const v=await readBridgeStatus();if(v?.ready===true&&Number(v.toolsCount)>0&&v.upstreams?.some(x=>x.name==='Serena'&&x.connected===true&&Number(x.tools)>0))return v;if(v?.ready===false)throw Error(v.error||'Bridge started but Serena returned no MCP tools.');if(!(await probe(TUNNEL_PORT)))throw Error('Tunnel Client stopped while waiting for Bridge/Serena.');await new Promise(r=>setTimeout(r,500));}throw Error('Timed out waiting for Bridge and Serena MCP tools after 90 seconds. Check '+LOGFILE);}
+async function waitForBridgeReady(timeoutMs=90000){const end=Date.now()+timeoutMs;while(Date.now()<end){const v=await readBridgeStatus();if(await bridgeStatusReady(v))return v;if(v?.ready===false&&await isSerenaEnabled())throw Error(v.error||'Bridge started but Serena returned no MCP tools.');if(!(await probe(TUNNEL_PORT)))throw Error('Tunnel Client stopped while waiting for Bridge tools.');await new Promise(r=>setTimeout(r,500));}throw Error('Timed out waiting for Bridge MCP tools after 90 seconds. Check '+LOGFILE);}
 function scheduleReconnect(reason='Tunnel connection lost'){
   if(!autoReconnectEnabled||reconnectTimer||reconnecting||actionBusy||busy)return;
   if(reconnectAttempt>=12){lastTunnelError='Auto Reconnect stopped after 12 unsuccessful attempts';logEvent('error',lastTunnelError);return;}
@@ -88,19 +97,14 @@ function scheduleReconnect(reason='Tunnel connection lost'){
     finally{reconnecting=false;if(autoReconnectEnabled&&!(await probe(TUNNEL_PORT,'/readyz',5000)))scheduleReconnect('Tunnel listener is unavailable');}
   },delay);
 }
-setInterval(async()=>{
-  if(!autoReconnectEnabled||actionBusy||busy||reconnecting||healthCheckInFlight)return;
-  healthCheckInFlight=true;
-  try{
-    const tunnelUp=await probe(TUNNEL_PORT,'/readyz',5000);
-    if(tunnelUp){healthFailureCount=0;if(await isBridgeReady()){bridgeNotReadySince=0;bridgeWarningLogged=false;if(reconnectAttempt||reconnectTimer){cancelReconnect();lastTunnelError='';logEvent('success','Tunnel and MCP Bridge are healthy');}}else{if(!bridgeNotReadySince)bridgeNotReadySince=Date.now();if(!bridgeWarningLogged&&Date.now()-bridgeNotReadySince>=60000){bridgeWarningLogged=true;lastTunnelError='Tunnel is listening, but Bridge/Serena is not ready. Automatic recovery will not stop the active Tunnel session.';logEvent('warning',lastTunnelError);}}return;}
-    bridgeNotReadySince=0;bridgeWarningLogged=false;healthFailureCount++;if(healthFailureCount>=HEALTH_FAILURE_THRESHOLD)scheduleReconnect('Tunnel listener failed '+healthFailureCount+' consecutive health checks');
-  }finally{healthCheckInFlight=false;}
-},15000).unref?.();
 const sseClients=new Set();
+let healthCheckTimer=null;
+function scheduleHealthCheck(){if(healthCheckTimer)clearTimeout(healthCheckTimer);healthCheckTimer=null;if(!autoReconnectEnabled)return;healthCheckTimer=setTimeout(runHealthCheck,sseClients.size?15000:30000);healthCheckTimer.unref?.();}
+async function runHealthCheck(){healthCheckTimer=null;if(!autoReconnectEnabled)return;if(actionBusy||busy||reconnecting||healthCheckInFlight){scheduleHealthCheck();return;}healthCheckInFlight=true;try{const tunnelUp=await probe(TUNNEL_PORT,'/readyz',5000);if(tunnelUp){healthFailureCount=0;if(await isBridgeReady()){bridgeNotReadySince=0;bridgeWarningLogged=false;if(reconnectAttempt||reconnectTimer){cancelReconnect();lastTunnelError='';logEvent('success','Tunnel and MCP Bridge are healthy');}}else if(!bridgeNotReadySince){bridgeNotReadySince=Date.now();}else if(!bridgeWarningLogged&&Date.now()-bridgeNotReadySince>=60000){bridgeWarningLogged=true;lastTunnelError='Tunnel is listening, but Bridge/Serena is not ready. Automatic recovery will not stop the active Tunnel session.';logEvent('warning',lastTunnelError);}return;}bridgeNotReadySince=0;bridgeWarningLogged=false;healthFailureCount++;if(healthFailureCount>=HEALTH_FAILURE_THRESHOLD)scheduleReconnect('Tunnel listener failed '+healthFailureCount+' consecutive health checks');}finally{healthCheckInFlight=false;scheduleHealthCheck();}}
+scheduleHealthCheck();
 let currentActivity={state:'waiting',message:'Dashboard started; waiting for activity',at:new Date().toISOString()};
 function pushUpdate(kind='logs'){const nl=String.fromCharCode(10),payload='event: update'+nl+'data: '+JSON.stringify({kind,at:new Date().toISOString()})+nl+nl;for(const client of sseClients){try{client.write(payload)}catch{sseClients.delete(client)}}}
-let logUpdateTimer=null;function scheduleLogUpdate(){if(logUpdateTimer)return;logUpdateTimer=setTimeout(()=>{logUpdateTimer=null;pushUpdate('logs');},250);logUpdateTimer.unref?.();}const watchedLogFiles=new Set(['tunnel-client.log','activity.jsonl','dashboard-events.jsonl']);
+let logUpdateTimer=null;function scheduleLogUpdate(){if(!sseClients.size||logUpdateTimer)return;logUpdateTimer=setTimeout(()=>{logUpdateTimer=null;if(sseClients.size)pushUpdate('logs');},800);logUpdateTimer.unref?.();}const watchedLogFiles=new Set(['tunnel-client.log','activity.jsonl','dashboard-events.jsonl']);
 let storeLogWatcher=null;
 function watchLiveLogFiles(){if(storeLogWatcher)return;try{storeLogWatcher=watch(STORE,{persistent:false},(_event,filename)=>{if(watchedLogFiles.has(String(filename||'')))scheduleLogUpdate();});storeLogWatcher.on('error',()=>{storeLogWatcher=null;});}catch{storeLogWatcher=null;}}
 
@@ -389,7 +393,7 @@ async function serenaStatus(){
   const project=await getSerenaProject();
   let installed=false,version='',installPath='';
   try{await fs.access(SERENA_EXE);installed=true;installPath=SERENA_EXE;version=execFileSync(SERENA_EXE,['--version'],{encoding:'utf8',windowsHide:true,timeout:8000}).trim();}catch{}
-  return{installed,version,path:installPath,project,installState:serenaInstallState,installStage:serenaInstallStage,installMessage:serenaInstallMessage};
+  return{installed,version,path:installPath,project,enabled:await isSerenaEnabled(),installState:serenaInstallState,installStage:serenaInstallStage,installMessage:serenaInstallMessage};
 }
 async function uvStatus(){
   let installed=false,version='',installPath='';
@@ -499,10 +503,11 @@ async function startTunnel({automatic=false}={}){
   busy=true;
   let key='',logOffset=0;
   try{
-    await setStartupStage('preparing','Checking Serena and Tunnel Client prerequisites');
+    const serenaEnabled=await isSerenaEnabled();
+    await setStartupStage('preparing',serenaEnabled?'Checking Serena and Tunnel Client prerequisites':'Checking Tunnel Client prerequisites');
       await logEvent('info','Checking Serena and Tunnel Client prerequisites');
       await logEvent('info','Checking Serena installation and local MCP upstream');
-     await ensureSerenaInstalled();
+     if(serenaEnabled)await ensureSerenaInstalled();
       await logEvent('info','Checking Tunnel Client files and required components');
      await ensureTunnelClientInstalled();
     await logEvent('info',automatic?'Auto Reconnect — checking local Tunnel Client port':'Start requested — checking local Tunnel Client port');
@@ -530,7 +535,7 @@ async function startTunnel({automatic=false}={}){
     startupId=randomUUID();
     await fs.rm(BRIDGE_STATUS_FILE,{force:true});
     await setStartupStage('tunnel-starting','Launching Tunnel Client with a fresh Bridge readiness ID');
-    const env={...process.env,CONTROL_PLANE_API_KEY:key,TUNNEL_DASHBOARD_PROJECT:await getSerenaProject(),TUNNEL_DASHBOARD_SERENA_EXE:SERENA_EXE,TUNNEL_DASHBOARD_STARTUP_ID:startupId,TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE:BRIDGE_STATUS_FILE};
+    const env={...process.env,CONTROL_PLANE_API_KEY:key,TUNNEL_DASHBOARD_PROJECT:await getSerenaProject(),TUNNEL_DASHBOARD_SERENA_EXE:SERENA_EXE,TUNNEL_DASHBOARD_SERENA_ENABLED:(await isSerenaEnabled())?'1':'0',TUNNEL_DASHBOARD_STARTUP_ID:startupId,TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE:BRIDGE_STATUS_FILE};
     const args=['run','--profile-file',PROFILE,'--log.file',LOGFILE,'--log.format','json'];
     const p=spawn(EXE,args,{cwd:path.dirname(PROFILE),env,stdio:'ignore',windowsHide:true});
     await logEvent('info','Tunnel Client spawned with windowsHide and inherited hidden console; PID '+(p.pid||'pending'));
@@ -557,7 +562,7 @@ async function startTunnel({automatic=false}={}){
      const bridge=await waitForBridgeReady(90000);
     lastTunnelError='';reconnectAttempt=0;
     const ctxReset=await resetCtxCounterAfterNewTunnelSession();
-    await setStartupStage('ready','Ready: '+bridge.toolsCount+' MCP tools from Serena');
+    await setStartupStage('ready','Ready: '+bridge.toolsCount+' MCP tools'+(serenaEnabled?' from Serena':''));
     await logEvent('success','Tunnel, Bridge and Serena are ready: '+bridge.toolsCount+' MCP tools',{kind:'mcp-readiness',tools:bridge.toolsCount,bridgePid:bridge.bridgePid,upstreams:bridge.upstreams});
     return{ok:true,pid:p.pid,logFile:LOGFILE,ctxReset:true,ctxStartedAt:ctxReset.startedAt,bridgeReady:true,toolsCount:bridge.toolsCount};
   }catch(error){
@@ -566,7 +571,7 @@ async function startTunnel({automatic=false}={}){
     lastTunnelError=classifyTunnelFailure(error?.message,recentLog);
     await setStartupStage('error',lastTunnelError).catch(()=>{});
     if(/HTTP (401|403|429)/.test(lastTunnelError)){
-      autoReconnectEnabled=false;
+      autoReconnectEnabled=false;scheduleHealthCheck();
       await saveReconnectPreference().catch(()=>{});
       await logEvent('warning','Auto Reconnect paused because OpenAI rejected or rate-limited the request');
     }
@@ -584,21 +589,56 @@ async function logEvent(level,message,details=null){
   pushUpdate('logs');
   pushUpdate('status');
 }
-async function readTailText(file,maxBytes){
-  let handle;
-  try{handle=await fs.open(file,'r');const stat=await handle.stat(),length=Math.min(stat.size,maxBytes),start=Math.max(0,stat.size-length);const buffer=Buffer.alloc(length);await handle.read(buffer,0,length,start);let text=buffer.toString('utf8');if(start>0){const n=text.indexOf(String.fromCharCode(10));text=n>=0?text.slice(n+1):'';}return text;}catch{return '';}finally{await handle?.close().catch(()=>{});}
-}
+const jsonlRecordReader=createJsonlRecordReader();
+async function readJsonlRecords(file,maxBytes,maxRecords){return jsonlRecordReader.read(file,maxBytes,maxRecords);}
 async function liveLogs(){
-  const items=[],lines=raw=>raw.split(String.fromCharCode(10)).filter(Boolean);
+  const items=[];
   const stateFor=level=>level==='error'?'error':level==='waiting'||level==='warning'?'waiting':level==='success'?'done':'doing';
   const apiActivityByAt=new Map();
-  try{for(const line of lines(await readTailText(EVENT_FILE,256*1024)).slice(-40)){try{const x=JSON.parse(line),details=x.details||(/Tunnel Client already listening; no new process created/i.test(String(x.message||''))?{kind:'text',label:'Tunnel Client port check',command:'1. Probe the configured Tunnel Client port.\n2. A listener is already active.\n3. Skip process creation to avoid launching a duplicate.\nResult: alreadyRunning=true',cwd:ROOT}:null);items.push({at:x.at,source:'Dashboard',category:'dashboard',level:x.level,status:x.status||stateFor(x.level),message:x.message,details});}catch{}}}catch{}
-  try{const apiLines=lines(await readTailText(API_REQUEST_LOG_FILE,512*1024)).slice(-300);let shown=0;for(let i=apiLines.length-1;i>=0&&shown<30;i--){try{const x=JSON.parse(apiLines[i]),method=String(x.method||'').toUpperCase(),failed=Number(x.statusCode)>=400;if(!failed&&method==='GET')continue;const details={kind:'text',label:'API caller details',command:['Method: '+x.method,'Endpoint: '+x.endpoint,'Source IP: '+x.sourceIp,'Browser instance: '+(x.clientInstanceId||'(legacy request)'),'User-Agent: '+x.userAgent,'Origin: '+(x.origin||'(none)'),'Referer: '+(x.referer||'(none)'),'HTTP status: '+x.statusCode,'Duration: '+x.durationMs+' ms','Request ID: '+x.requestId].join(String.fromCharCode(10))};if(method==='POST'&&x.endpoint==='/api/ai/activity'&&x.activityAt){apiActivityByAt.set(x.activityAt,{at:x.at,details,statusCode:x.statusCode});continue;}items.push({at:x.at,source:'API Caller',category:'dashboard',level:failed?'warning':'info',status:failed?'error':'done',message:'API '+x.method+' '+x.endpoint+' -> '+x.statusCode,details});shown++;}catch{}}}catch{}
-  try{const calls=new Map();for(const line of lines(await readTailText(ACTIVITY_FILE,2*1024*1024)).slice(-1200)){try{const x=JSON.parse(line);if(!x.tool)continue;const key=x.callId||('legacy-'+x.tool+'-'+x.at),prior=calls.get(key)||{},priorOutput=String(prior.output||''),chunk=String(x.outputChunk||''),legacyOutput=String(x.details?.output||'');calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at,output:(legacyOutput||chunk?((legacyOutput||priorOutput+chunk).slice(-12000)):priorOutput)});}catch{}}
-    for(const x of calls.values()){const status=x.status||'doing',at=x.startedAt||x.at,detail=status==='streaming'?'STREAMING':status==='doing'?'RUNNING':status==='error'?'FAILED':'COMPLETED',duration=status==='doing'||status==='streaming'?'IN PROGRESS':(Number(x.durationMs)||0)+' ms',details={...(x.details||{}),kind:x.details?.kind||'text',label:x.details?.label||'MCP execution trace'};details.command=[details.command||'',...(details.action?['Operation: '+details.action]:[]),...(details.path?['Target path: '+details.path]:[]),...(details.cwd?['Working directory: '+details.cwd]:[]),'Trace ID: '+(x.traceId||x.callId),...(x.parentId?['Parent call ID: '+x.parentId]:[]),...(details.goal?['Task goal: '+details.goal]:[]),...(details.summary?['Task summary: '+details.summary]:[]),...(details.rationale?['Stated rationale: '+details.rationale]:[]),...(x.output?['PowerShell output:'+String.fromCharCode(10)+x.output]:[])].filter(Boolean).join(String.fromCharCode(10));const apiActivity=apiActivityByAt.get(at);items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':status==='streaming'?'streaming':'doing',message:'Tool: '+x.tool+' | '+detail+' | '+duration,...(apiActivity?{requestDetails:apiActivity.details}:{}),details});if(apiActivity)apiActivityByAt.delete(at);}
-  }catch{};for(const [activityAt,apiActivity] of apiActivityByAt){items.push({at:apiActivity.at,source:'API Caller',category:'dashboard',level:Number(apiActivity.statusCode)>=400?'warning':'info',status:Number(apiActivity.statusCode)>=400?'error':'done',message:'API POST /api/ai/activity -> '+apiActivity.statusCode,details:apiActivity.details});}
-  try{for(const line of lines(await readTailText(LOGFILE,160*1024)).slice(-20)){try{const x=JSON.parse(line);if(!x.msg)continue;const message=String(x.msg);if(/dispatcher forwarded command to MCP server|OnStart hook (executing|executed)|starting control-plane poller|waiting for startup catalog before first control-plane poll/i.test(message))continue;const level=String(x.level||'info').toLowerCase(),metaLines=[['Name',x.name],['Description',x.description],['Component',x.component],['Client instance',x.client_instance_id]].filter(([,v])=>v!==undefined&&v!==null&&String(v)!=='').map(([k,v])=>k+': '+String(v)),details=metaLines.length?{kind:'text',label:/metadata fetched/i.test(message)?'Tunnel metadata':'Tunnel Client event details',command:metaLines.join(String.fromCharCode(10))}:null;items.push({at:x.time||new Date().toISOString(),source:'Tunnel Client',category:'tunnel',level,status:stateFor(level),message:message.slice(0,240),details});}catch{}}}catch{}
-  if(actionBusy)items.push({at:currentActivity.at,source:'Dashboard',category:'dashboard',level:'info',status:currentActivity.state,message:currentActivity.message});let clearedAt=0;try{const marker=JSON.parse(await fs.readFile(LOG_CLEAR_FILE,'utf8'));clearedAt=Date.parse(marker.at)||0;}catch{}return items.filter(item=>!clearedAt||Date.parse(item.at)>clearedAt).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,1000);
+  try{
+    for(const x of (await readJsonlRecords(EVENT_FILE,256*1024,40))){
+      const details=x.details||(/Tunnel Client already listening; no new process created/i.test(String(x.message||''))?{kind:'text',label:'Tunnel Client port check',command:'1. Probe the configured Tunnel Client port.\n2. A listener is already active.\n3. Skip process creation to avoid launching a duplicate.\nResult: alreadyRunning=true',cwd:ROOT}:null);
+      items.push({at:x.at,source:'Dashboard',category:'dashboard',level:x.level,status:x.status||stateFor(x.level),message:x.message,details});
+    }
+  }catch{}
+  try{
+    const apiLines=await readJsonlRecords(API_REQUEST_LOG_FILE,512*1024,300);let shown=0;
+    for(let i=apiLines.length-1;i>=0&&shown<30;i--){
+      const x=apiLines[i],method=String(x.method||'').toUpperCase(),failed=Number(x.statusCode)>=400;
+      if(!failed&&method==='GET')continue;
+      const details={kind:'text',label:'API caller details',command:['Method: '+x.method,'Endpoint: '+x.endpoint,'Source IP: '+x.sourceIp,'Browser instance: '+(x.clientInstanceId||'(legacy request)'),'User-Agent: '+x.userAgent,'Origin: '+(x.origin||'(none)'),'Referer: '+(x.referer||'(none)'),'HTTP status: '+x.statusCode,'Duration: '+x.durationMs+' ms','Request ID: '+x.requestId].join(String.fromCharCode(10))};
+      if(method==='POST'&&x.endpoint==='/api/ai/activity'&&x.activityAt){apiActivityByAt.set(x.activityAt,{at:x.at,details,statusCode:x.statusCode});continue;}
+      items.push({at:x.at,source:'API Caller',category:'dashboard',level:failed?'warning':'info',status:failed?'error':'done',message:'API '+x.method+' '+x.endpoint+' -> '+x.statusCode,details});shown++;
+    }
+  }catch{}
+  try{
+    const calls=new Map();
+    for(const x of await readJsonlRecords(ACTIVITY_FILE,2*1024*1024,1200)){
+      if(!x.tool)continue;
+      const key=x.callId||('legacy-'+x.tool+'-'+x.at),prior=calls.get(key)||{},priorOutput=String(prior.output||''),chunk=String(x.outputChunk||''),legacyOutput=String(x.details?.output||'');
+      calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at,output:(legacyOutput||chunk?((legacyOutput||priorOutput+chunk).slice(-12000)):priorOutput)});
+    }
+    for(const x of calls.values()){
+      const status=x.status||'doing',at=x.startedAt||x.at,detail=status==='streaming'?'STREAMING':status==='doing'?'RUNNING':status==='error'?'FAILED':'COMPLETED',duration=status==='doing'||status==='streaming'?'IN PROGRESS':(Number(x.durationMs)||0)+' ms',details={...(x.details||{}),kind:x.details?.kind||'text',label:x.details?.label||'MCP execution trace'};
+      details.command=[details.command||'',...(details.action?['Operation: '+details.action]:[]),...(details.path?['Target path: '+details.path]:[]),...(details.cwd?['Working directory: '+details.cwd]:[]),'Trace ID: '+(x.traceId||x.callId),...(x.parentId?['Parent call ID: '+x.parentId]:[]),...(details.goal?['Task goal: '+details.goal]:[]),...(details.summary?['Task summary: '+details.summary]:[]),...(details.rationale?['Stated rationale: '+details.rationale]:[]),...(x.output?['PowerShell output:'+String.fromCharCode(10)+x.output]:[])].filter(Boolean).join(String.fromCharCode(10));
+      const apiActivity=apiActivityByAt.get(at);
+      items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':status==='streaming'?'streaming':'doing',message:'Tool: '+x.tool+' | '+detail+' | '+duration,...(apiActivity?{requestDetails:apiActivity.details}:{}),details});
+      if(apiActivity)apiActivityByAt.delete(at);
+    }
+  }catch{}
+  for(const [activityAt,apiActivity] of apiActivityByAt)items.push({at:apiActivity.at,source:'API Caller',category:'dashboard',level:Number(apiActivity.statusCode)>=400?'warning':'info',status:Number(apiActivity.statusCode)>=400?'error':'done',message:'API POST /api/ai/activity -> '+apiActivity.statusCode,details:apiActivity.details});
+  try{
+    for(const x of await readJsonlRecords(LOGFILE,160*1024,20)){
+      if(!x.msg)continue;
+      const message=String(x.msg);
+      if(/dispatcher forwarded command to MCP server|OnStart hook (executing|executed)|starting control-plane poller|waiting for startup catalog before first control-plane poll/i.test(message))continue;
+      const level=String(x.level||'info').toLowerCase(),metaLines=[['Name',x.name],['Description',x.description],['Component',x.component],['Client instance',x.client_instance_id]].filter(([,v])=>v!==undefined&&v!==null&&String(v)!=='').map(([k,v])=>k+': '+String(v)),details=metaLines.length?{kind:'text',label:/metadata fetched/i.test(message)?'Tunnel metadata':'Tunnel Client event details',command:metaLines.join(String.fromCharCode(10))}:null;
+      items.push({at:x.time||new Date().toISOString(),source:'Tunnel Client',category:'tunnel',level,status:stateFor(level),message:message.slice(0,240),details});
+    }
+  }catch{}
+  if(actionBusy)items.push({at:currentActivity.at,source:'Dashboard',category:'dashboard',level:'info',status:currentActivity.state,message:currentActivity.message});
+  let clearedAt=0;try{const marker=JSON.parse(await fs.readFile(LOG_CLEAR_FILE,'utf8'));clearedAt=Date.parse(marker.at)||0;}catch{}
+  return items.filter(item=>!clearedAt||Date.parse(item.at)>clearedAt).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,1000);
 }
 async function usageSummary(){
   const now=Date.now(), second=now-1_000, minute=now-60_000, fiveMinute=now-5*60_000, tenMinute=now-10*60_000, hour=now-60*60_000, localDay=value=>{const d=new Date(value);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}, day=localDay(now), windowStart=hour;
@@ -737,10 +777,11 @@ async function status(){
   const bridgeConfigured=profileText.includes('mcp:')&&profileText.includes('commands:')&&profileText.includes(JSON.stringify(BRIDGE_COMMAND));
   const serena=await serenaStatus();
   const uv=await uvStatus();
-  const serenaReady=!!(bridgeReady&&bridgeStatus?.upstreams?.some(x=>x.name==='Serena'&&x.connected===true));
+  const settings=await readDashboardSettings();
+  const serenaReady=!!(bridgeReady&&(!settings.serenaEnabled||bridgeStatus?.upstreams?.some(x=>x.name==='Serena'&&x.connected===true)));
   const pid=tunnelListening?await getPid():0;
   const connectionState=ready?'Connected':reconnecting||reconnectTimer?'Reconnecting':tunnelListening?'Starting':lastTunnelError?'Error':'Disconnected';
-  return{tunnelId,ready,running:tunnelListening,tunnelListening,bridgeReady,bridgeStatus,startupStage,startupDetail,connectionState,autoReconnectEnabled,reconnectAttempt,reconnectMaxAttempts:12,lastTunnelError,pid:pid||null,credentialConfigured,serenaReady,bridgeConfigured,serena,uv,hostname:os.hostname(),profile:'remote-mcp',logFile:LOGFILE,setupRequired:!tunnelId||!credentialConfigured,apiKeyMasked};
+  return{tunnelId,ready,running:tunnelListening,tunnelListening,bridgeReady,bridgeStatus,startupStage,startupDetail,connectionState,autoReconnectEnabled,reconnectAttempt,reconnectMaxAttempts:12,lastTunnelError,pid:pid||null,credentialConfigured,serenaReady,bridgeConfigured,serena,uv,settings,hostname:os.hostname(),profile:'remote-mcp',logFile:LOGFILE,setupRequired:!tunnelId||!credentialConfigured,apiKeyMasked};
 }
 async function ensureBridgeProfile(){
   const tunnelId=await getTunnelId();
@@ -936,13 +977,17 @@ const app=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&req.url==='/api/latency')return send(res,200,await latencySummary());
     if(req.method==='GET'&&req.url==='/api/usage')return send(res,200,await usageSummary());
     if(req.method==='POST'&&req.url==='/api/context/reset'){const reset={startedAt:new Date().toISOString(),inputTokens:0,outputTokens:0,totalTokens:0};await fs.mkdir(STORE,{recursive:true});await fs.writeFile(SESSION_USAGE_FILE,JSON.stringify(reset),'utf8');pushUpdate('usage');return send(res,200,{ok:true,...reset});}
+    if(req.method==='GET'&&req.url==='/api/settings'){const settings=await readDashboardSettings();return send(res,200,{settings,archives:await previewLogArchives(settings.retentionDays)});}
+    if(req.method==='POST'&&req.url==='/api/settings'){const body=await readBody(req),current=await readDashboardSettings();const settings={serenaEnabled:typeof body.serenaEnabled==='boolean'?body.serenaEnabled:current.serenaEnabled,trayEnabled:typeof body.trayEnabled==='boolean'?body.trayEnabled:current.trayEnabled,retentionDays:[7,30].includes(Number(body.retentionDays))?Number(body.retentionDays):current.retentionDays};await applyDashboardSettings(settings);logEvent('info','Dashboard settings saved; restart Tunnel/Bridge to apply Serena changes');return send(res,200,{ok:true,settings,restartRequired:true,archives:await previewLogArchives(settings.retentionDays)});}
+    if(req.method==='GET'&&req.url==='/api/logs/archives')return send(res,200,await previewLogArchives((await readDashboardSettings()).retentionDays));
+    if(req.method==='POST'&&req.url==='/api/logs/archives/clean'){const body=await readBody(req);if(body.confirm!==true)throw Error('Explicit confirmation is required before deleting archived logs.');const settings=await readDashboardSettings(),preview=await previewLogArchives(settings.retentionDays),deleted=[];let deletedBytes=0;for(const file of preview.files){const full=path.join(STORE,file.name);if(path.dirname(full)!==STORE||!file.name.startsWith('activity.')||!file.name.endsWith('.jsonl')||!/^[0-9]{4}/.test(file.name.slice(9)))continue;const stat=await fs.stat(full).catch(()=>null);if(stat?.isFile()&&Date.now()-stat.mtimeMs>settings.retentionDays*86400000){await fs.rm(full);deleted.push(file.name);deletedBytes+=stat.size;}}const remaining=await previewLogArchives(settings.retentionDays);logEvent('info','Archived Log cleanup completed',{deletedCount:deleted.length,deletedBytes});return send(res,200,{ok:true,deleted,deletedCount:deleted.length,deletedBytes,remaining});}
     if(req.method==='GET'&&req.url==='/api/logs')return send(res,200,{items:await liveLogs()});
     if(req.method==='POST'&&req.url==='/api/logs/clear'){const marker={at:new Date().toISOString()};await fs.mkdir(STORE,{recursive:true});await fs.writeFile(LOG_CLEAR_FILE,JSON.stringify(marker),'utf8');pushUpdate('logs');return send(res,200,{ok:true,clearedAt:marker.at,note:'Only the Live Log view was cleared; source log files were preserved.'});}
     if(req.method==='GET'&&req.url==='/api/log-stream'){
       res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
-      const nl=String.fromCharCode(10);res.write('retry: 1000'+nl+nl);sseClients.add(res);res.write('event: update'+nl+'data: '+JSON.stringify({kind:'initial',at:new Date().toISOString()})+nl+nl);
+      const nl=String.fromCharCode(10);res.write('retry: 1000'+nl+nl);sseClients.add(res);scheduleHealthCheck();res.write('event: update'+nl+'data: '+JSON.stringify({kind:'initial',at:new Date().toISOString()})+nl+nl);
       const heartbeat=setInterval(()=>{try{res.write(': ping'+String.fromCharCode(10)+String.fromCharCode(10))}catch{}},15000);
-      req.on('close',()=>{clearInterval(heartbeat);sseClients.delete(res)});return;
+      req.on('close',()=>{clearInterval(heartbeat);sseClients.delete(res);scheduleHealthCheck();});return;
     }
     if(req.method==='POST'&&req.url==='/api/credential'){
       const b=await readBody(req),key=String(b.apiKey||'').trim();
@@ -959,12 +1004,12 @@ const app=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&req.url==='/api/start'){
       if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
-      try{claudeBridgeSupervisor.resume();autoReconnectEnabled=true;cancelReconnect();await saveReconnectPreference();await logEvent('info','Start Tunnel requested — Auto Reconnect enabled');const result=await startTunnel();await logEvent('success',result.alreadyRunning?'Tunnel already running':'Tunnel is ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
+      try{claudeBridgeSupervisor.resume();autoReconnectEnabled=true;cancelReconnect();scheduleHealthCheck();await saveReconnectPreference();await logEvent('info','Start Tunnel requested — Auto Reconnect enabled');const result=await startTunnel();await logEvent('success',result.alreadyRunning?'Tunnel already running':'Tunnel is ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
     }
     if(req.method==='POST'&&req.url==='/api/stop'){
       if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
-      try{autoReconnectEnabled=false;cancelReconnect();lastTunnelError='';await saveReconnectPreference();await logEvent('warning','Stop Tunnel requested — Auto Reconnect disabled');const result=await stopTunnel();void claudeBridgeSupervisor.ensureStarted();await logEvent(result?'success':'error',result?'Tunnel stopped':'Tunnel stop failed');return send(res,200,{ok:result,autoReconnectEnabled:false});}finally{actionBusy=false;}
+      try{autoReconnectEnabled=false;cancelReconnect();scheduleHealthCheck();lastTunnelError='';await saveReconnectPreference();await logEvent('warning','Stop Tunnel requested — Auto Reconnect disabled');const result=await stopTunnel();void claudeBridgeSupervisor.ensureStarted();await logEvent(result?'success':'error',result?'Tunnel stopped':'Tunnel stop failed');return send(res,200,{ok:result,autoReconnectEnabled:false});}finally{actionBusy=false;}
     }
     if(req.method==='POST'&&req.url==='/api/shutdown'){
       claudeBridgeSupervisor.pause();
@@ -976,7 +1021,7 @@ const app=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&req.url==='/api/restart'){
       if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
       actionBusy=true;
-      try{claudeBridgeSupervisor.resume();autoReconnectEnabled=true;cancelReconnect();await saveReconnectPreference();await logEvent('info','Restart Tunnel requested — Auto Reconnect enabled');await stopTunnel();const result=await startTunnel();await logEvent('success','Tunnel restarted and ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
+      try{claudeBridgeSupervisor.resume();autoReconnectEnabled=true;cancelReconnect();scheduleHealthCheck();await saveReconnectPreference();await logEvent('info','Restart Tunnel requested — Auto Reconnect enabled');await stopTunnel();const result=await startTunnel();await logEvent('success','Tunnel restarted and ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
     }
     return send(res,404,{error:'Not found'});
   }catch(e){
@@ -987,10 +1032,11 @@ const app=http.createServer(async(req,res)=>{
 });
 app.listen(PORT,HOST,async()=>{
   await fs.mkdir(STORE,{recursive:true}).catch(()=>{});
+  const bootSettings=await readDashboardSettings();process.env.TUNNEL_DASHBOARD_SERENA_ENABLED=bootSettings.serenaEnabled?'1':'0';
   watchLiveLogFiles();
-  const multiTunnelMonitor=setInterval(()=>{void multiTunnel.monitor().catch(error=>logEvent('warning','Multi-Tunnel monitor skipped: '+String(error?.message||error).slice(0,160)));},30000);
+  const multiTunnelMonitor=setInterval(()=>{void multiTunnel.monitor().catch(error=>logEvent('warning','Multi-Tunnel monitor skipped: '+String(error?.message||error).slice(0,160)));},60000);
   multiTunnelMonitor.unref?.();
-  const claudeBridgeMonitor=setInterval(()=>{void claudeBridgeSupervisor.ensureStarted().catch(error=>logEvent('warning','Claude MCP Bridge monitor skipped: '+String(error?.message||error).slice(0,160)));},30000);
+  const claudeBridgeMonitor=setInterval(()=>{void claudeBridgeSupervisor.ensureStarted().catch(error=>logEvent('warning','Claude MCP Bridge monitor skipped: '+String(error?.message||error).slice(0,160)));},60000);
   claudeBridgeMonitor.unref?.();
   // Start the Claude MCP Bridge alongside Dashboard startup, independently of Tunnel readiness.
   void claudeBridgeSupervisor.ensureStarted().then(result=>{if(result?.started)void logEvent('success','Claude MCP Server started automatically on 127.0.0.1:38472');}).catch(error=>logEvent('error','Claude MCP Server failed to start: '+String(error?.message||error)));
@@ -1004,6 +1050,7 @@ app.listen(PORT,HOST,async()=>{
   // The desktop app owns the Dashboard UI, not the Tunnel lifetime: reconnect on every app launch.
   autoReconnectEnabled=true;
   await saveReconnectPreference();
+  scheduleHealthCheck();
   try{
     watch(STORE,(_event,file)=>{
       const name=String(file||'');

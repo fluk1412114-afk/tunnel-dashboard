@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {allocateTunnelPort,createTunnelManager,validTunnelId,validTunnelName} from './multi-tunnel.mjs';
+import {readFile} from 'node:fs/promises';
+import {allocateTunnelPort,createTunnelManager,isAuthOrRateLimitFailure,validTunnelId,validTunnelName} from './multi-tunnel.mjs';
 
 test('validates Tunnel IDs at the API boundary',()=>{
   assert.equal(validTunnelId('tunnel_12345678'),true);
@@ -20,6 +21,13 @@ test('validates display names without allowing path characters',()=>{
   assert.equal(validTunnelName('x'.repeat(49)),false);
 });
 
+test('recognizes auth and rate-limit status codes without matching request IDs',()=>{
+  assert.equal(isAuthOrRateLimitFailure('{"request_id":"535467a5-c8b5-4878-b429-d634184aa710"}'),false);
+  assert.equal(isAuthOrRateLimitFailure('{"status_code":429}'),true);
+  assert.equal(isAuthOrRateLimitFailure('HTTP 401 Unauthorized'),true);
+  assert.equal(isAuthOrRateLimitFailure('Request failed with status code 403'),true);
+});
+
 test('allocates the first unused and available health port',async()=>{
   const selected=await allocateTunnelPort(new Set([25837,25838]),async port=>port===25839);
   assert.equal(selected,25839);
@@ -27,6 +35,11 @@ test('allocates the first unused and available health port',async()=>{
 
 test('fails safely when the configured health port range is exhausted',async()=>{
   await assert.rejects(()=>allocateTunnelPort(new Set(),async()=>false),/No free Tunnel health port/);
+});
+
+test('keeps the shared Claude HTTP gateway exclusive to the Legacy Tunnel',async()=>{
+  const source=await readFile(new URL('./remote-mcp-bridge/claude-http.mjs',import.meta.url),'utf8');
+  assert.match(source,/TUNNEL_DASHBOARD_CLAUDE_HTTP === '0' \|\| \(process\.env\.TUNNEL_DASHBOARD_INSTANCE_ID && process\.env\.TUNNEL_DASHBOARD_INSTANCE_ID !== 'legacy'\)/);
 });
 
 test('creates an isolated profile and DPAPI credential without storing the key in metadata',async()=>{

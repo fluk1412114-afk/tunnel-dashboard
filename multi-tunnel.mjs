@@ -8,6 +8,7 @@ const ID_PATTERN=/^tunnel_[A-Za-z0-9_-]{8,120}$/;
 const FORBIDDEN_NAME_CHARS=new Set(['<','>',':','"','/','\\','|','?','*']);
 const FIRST_PORT=25837,LAST_PORT=25936;
 
+export function isAuthOrRateLimitFailure(value){return /\bHTTP(?:\/\d(?:\.\d)?)?\s+(?:401|403|429)\b|\bstatus[_ ]code\s*[:=]?\s*(?:401|403|429)\b|"(?:status_code|statusCode)"\s*:\s*(?:401|403|429)\b|\b(?:401 Unauthorized|403 Forbidden|429 Too Many Requests)\b/i.test(String(value||''));}
 export function validTunnelId(value){return ID_PATTERN.test(String(value||'').trim());}
 export function validTunnelName(value){const name=String(value||'').trim();return name.length>0&&name.length<=48&&![...name].some(char=>char.charCodeAt(0)<32||FORBIDDEN_NAME_CHARS.has(char));}
 export async function allocateTunnelPort(used,available=portAvailable){
@@ -239,7 +240,7 @@ export function createTunnelManager(options){
       child.unref();
       const updated={...instance,startupId,autoReconnect:true};delete updated.lastError;
       await withRegistryLock(async()=>{const registry=await readRegistry();registry.instances=registry.instances.map(item=>item.id===id?updated:item);await saveRegistry(registry);});
-      try{await waitForReady(updated,90000,processState);}catch(error){const log=await fs.readFile(logFile(id),'utf8').catch(()=> '');if(/401|403|429/.test(String(error?.message||'')+'\\n'+log)){await setReconnectPreference(id,false,{lastError:'Auto Reconnect paused after an authentication or rate-limit response.'});}throw error;}
+      try{await waitForReady(updated,90000,processState);}catch(error){const log=await fs.readFile(logFile(id),'utf8').catch(()=> '');if(isAuthOrRateLimitFailure(error?.message)||isAuthOrRateLimitFailure(log)){await setReconnectPreference(id,false,{lastError:'Auto Reconnect paused after an authentication or rate-limit response.'});}throw error;}
       await resetSessionUsage(id);
       return {ok:true,...await statusOf(updated)};
     })();

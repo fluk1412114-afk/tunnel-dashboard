@@ -48,7 +48,7 @@ async function loadToken(dataRoot) {
 }
 
 export async function startClaudeHttpGateway({ toolDefinitions, dataRoot }) {
-  if (process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP === '0') return async () => {};
+  if (process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP === '0' || (process.env.TUNNEL_DASHBOARD_INSTANCE_ID && process.env.TUNNEL_DASHBOARD_INSTANCE_ID !== 'legacy')) return async () => {};
 
   const host = process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP_HOST || '127.0.0.1';
   const port = Number(process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP_PORT || 38472);

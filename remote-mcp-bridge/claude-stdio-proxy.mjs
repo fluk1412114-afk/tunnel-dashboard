@@ -14,10 +14,8 @@ if (token.length < 32) throw new Error('Claude Connector token is missing or inv
 
 const port = Number(process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP_PORT || 38472);
 const endpoint = process.env.TUNNEL_DASHBOARD_CLAUDE_MCP_URL || `http://127.0.0.1:${port}/mcp`;
-const client = new Client({ name: 'claude-desktop-bridge-proxy', version: '1.0.0' });
-const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
-  requestInit: { headers: { Authorization: `Bearer ${token}` } }
-});
+let client = new Client({ name: 'claude-desktop-bridge-proxy', version: '1.0.0' });
+let transport = null;
 const server = new McpServer({ name: 'remote-mcp-bridge-claude-desktop', version: '1.0.0' });
 
 function passthroughSchema(sourceSchema) {
@@ -38,8 +36,24 @@ function passthroughSchema(sourceSchema) {
   };
 }
 
-await client.connect(transport);
-const { tools } = await client.listTools();
+async function openSession() {
+  transport = new StreamableHTTPClientTransport(new URL(endpoint), {
+    requestInit: { headers: { Authorization: `Bearer ${token}` } }
+  });
+  await client.connect(transport);
+  const result = await client.listTools();
+  return result.tools || [];
+}
+// Claude starts this proxy before the Dashboard/Bridge may be up; retry instead of exiting.
+let tools;
+for (let attempt = 0; ; attempt++) {
+  try { tools = await openSession(); break; }
+  catch (error) {
+    if (attempt >= 59) throw error;
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    client = new Client({ name: 'claude-desktop-bridge-proxy', version: '1.0.0' });
+  }
+}
 for (const tool of tools || []) {
   server.registerTool(tool.name, {
     title: tool.title || tool.name,
@@ -48,11 +62,23 @@ for (const tool of tools || []) {
     ...(tool.annotations ? { annotations: tool.annotations } : { annotations: { destructiveHint: true, openWorldHint: true } })
   }, async args => {
     try {
-      return await client.callTool({ name: tool.name, arguments: args || {} });
+      return await callToolWithRecovery(tool.name, args);
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: `Bridge / ${tool.name}: ${error?.message || String(error)}` }] };
     }
   });
+}
+
+async function callToolWithRecovery(name, args) {
+  try {
+    return await client.callTool({ name, arguments: args || {} });
+  } catch (error) {
+    // A restarted Bridge drops the old MCP session; open a fresh one and retry once.
+    await client.close().catch(() => {});
+    client = new Client({ name: 'claude-desktop-bridge-proxy', version: '1.0.0' });
+    await openSession();
+    return await client.callTool({ name, arguments: args || {} });
+  }
 }
 
 const stdio = new StdioServerTransport();

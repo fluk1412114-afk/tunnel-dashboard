@@ -57,5 +57,15 @@ async function connect() {
   }
 }
 
+window.addEventListener("message", (event: MessageEvent) => {
+  if (event.source !== frame.contentWindow || event.origin !== "http://127.0.0.1:3211") return;
+  if (event.data?.type === "td:restart-app") {
+    void invoke("restart_app").catch((error) => {
+      connection.textContent = `Restart ไม่สำเร็จ: ${String(error)}`;
+      connection.className = "connection error";
+    });
+  }
+});
+
 retry.addEventListener("click", connect);
 void connect();

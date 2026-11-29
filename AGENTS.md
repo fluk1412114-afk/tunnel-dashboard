@@ -31,6 +31,14 @@ Never cut: validation at trust boundaries, error handling that prevents data los
 
 (Yes, this file also applies to agents working on the ponytail repo itself. Especially to them.)
 
+## TD Source Scope and Token Efficiency
+
+- Use .agents/skills/td-source-audit/SKILL.md as a file-selection reference when working with TD code.
+- Search symbols first, read the smallest useful source ranges, then follow real callers and dependencies. Do not load or send the full working folder as context by default.
+- Exclude dependencies, Git history, build output, archives, runtime data and unrelated assets unless the task directly requires them.
+- Expand scope whenever call chains, shared state, tests, logs or failures show adjacent files matter. File filtering must not sacrifice complete impact analysis or security.
+- When preparing context for another AI, include only the relevant files and a concise manifest of paths, reasons, dependencies and exclusions; redact secrets and private data before sharing.
+
 ## Tunnel Dashboard — Persistent Project Principles
 
 ### Shared Web and Windows Desktop UI

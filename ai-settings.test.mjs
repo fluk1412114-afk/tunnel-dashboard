@@ -141,3 +141,12 @@ test('AI connection status is displayed beside the model selector and key manage
   assert.match(ui, /<details class="ai-key-manager">/);
   assert.equal((ui.match(/id="aiActivityApiKey"/g)||[]).length,1);
 });
+
+test('Saved AI API Keys can be stopped without deleting them', () => {
+  assert.match(ui, /stop\.textContent='Stop'/);
+  assert.match(ui, /stop\.hidden=item\.id!==activeKeyId/);
+  assert.match(ui, /api\('\/api\/ai\/keys\/stop',\{id:item\.id\}\)/);
+  assert.match(server, /req\.url==='\/api\/ai\/keys\/stop'/);
+  assert.match(server, /if\(state\.activeKeyId===b\.id\)state\.activeKeyId=''/);
+  assert.match(server, /if\(state\.keys\.length\)return null/);
+});

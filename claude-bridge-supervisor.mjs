@@ -16,6 +16,7 @@ export function createClaudeBridgeSupervisor({
   let paused = false;
   let lastExit = null;
   let lastError = '';
+  let gatewayDownSince = 0;
 
   async function gatewayHealth() {
     try {
@@ -52,10 +53,16 @@ export function createClaudeBridgeSupervisor({
     if (stopping) return { started: false, stopping: true };
     if (paused) return { started: false, paused: true };
     if (await gatewayHealth()) {
+      gatewayDownSince = 0;
       const tunnel = await isTunnelReady().catch(() => false);
       return { started: false, ready: true, managedBy: tunnel ? 'tunnel-client' : childRunning() ? 'dashboard' : 'existing-bridge' };
     }
-    if (await isTunnelReady().catch(() => false)) return { started: false, ready: false, managedBy: 'tunnel-client', waiting: true };
+    const tunnelReady = await isTunnelReady().catch(() => false);
+    if (tunnelReady) {
+      if (!gatewayDownSince) gatewayDownSince = Date.now();
+      if (Date.now() - gatewayDownSince < 60000) return { started: false, ready: false, managedBy: 'tunnel-client', waiting: true };
+      // The Tunnel is listening but no Bridge served the gateway for 60 s: take over instead of waiting forever.
+    } else gatewayDownSince = 0;
     if (childRunning()) return { started: false, ready: false, managedBy: 'dashboard', pid: child.pid };
     if (starting) return starting;
 

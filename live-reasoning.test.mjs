@@ -7,10 +7,11 @@ const ui = await readFile(new URL('./index.html', import.meta.url), 'utf8');
 const upstreams = await readFile(new URL('./remote-mcp-bridge/upstreams.mjs', import.meta.url), 'utf8');
 const bridge = await readFile(new URL('./remote-mcp-bridge/index.mjs', import.meta.url), 'utf8');
 const desktop = await readFile(new URL('./apps/desktop/src-tauri/src/main.rs', import.meta.url), 'utf8');
+const desktopShell = await readFile(new URL('./apps/desktop/src/main.ts', import.meta.url), 'utf8');
 const launcher = await readFile(new URL('./scripts/Start-Dashboard.ps1', import.meta.url), 'utf8');
 
 test('AI Reasoning coalesces queued MCP events and deduplicates repeated events', () => {
-  const start=server.indexOf('async function enqueueAIActivity(event)');
+  const start=server.indexOf('async function enqueueAIActivity(');
   const end=server.indexOf('async function generateAIActivity(',start);
   const enqueue=server.slice(start,end);
   assert.ok(start>=0&&end>start);
@@ -90,6 +91,19 @@ test('Tool Center renders the live Bridge catalog from /api/tools instead of a h
   assert.match(ui, /api\('\/api\/tools'/);
   assert.match(ui, /name\.startsWith\('serena__'\)/);
   assert.doesNotMatch(ui, /browser_pairing_info','browser_status'/);
+});
+
+test('Live Activity merges every Tunnel log source and labels the owning instance', () => {
+  const live=server.slice(server.indexOf('async function liveLogs()'),server.indexOf('async function usageSummary()'));
+  assert.match(live, /readJsonlRecords\(ACTIVITY_FILE,2\*1024\*1024,1200\)/);
+  assert.match(live, /readJsonlRecords\(source\.activityFile,2\*1024\*1024,1200\),apiActivityByAt,source\.name\)/);
+  assert.match(live, /readJsonlRecords\(source\.logFile,160\*1024,20\),source\.name\)/);
+  assert.match(server, /async function multiTunnelLogSources\(\)/);
+  assert.match(server, /multiTunnel\.logSources\(\)\)\.filter\(source=>!source\.legacy\)/);
+  assert.match(server, /async function watchTunnelLogFiles\(\)/);
+  assert.match(server, /void watchTunnelLogFiles\(\);void multiTunnel\.monitor\(\)/);
+  assert.match(ui, /item\.instanceName\|\|''/);
+  assert.match(ui, /' · '\+instanceLabel/);
 });
 
 test('Live Activity exposes category and status filters with the Terminal layout', () => {
@@ -181,6 +195,16 @@ test('System Tray is opt-in and closing without it exits the desktop shell safel
   assert.match(launcher, /if \(\$TrayEnabled -and/);
   assert.match(server, /function stopTrayController\(\)/);
   assert.match(server, /Get-CimInstance Win32_Process/);
+  assert.match(ui, /id="trayRestartPrompt"/);
+  assert.match(ui, /id="restartAppNow"/);
+  assert.match(ui, /id="restartAppLater"/);
+  assert.match(ui, /type:'td:restart-app'/);
+  assert.match(desktop, /fn restart_app\(app: AppHandle\)/);
+  assert.match(desktop, /app\.restart\(\)/);
+  assert.match(desktop, /restart_app\]\)/);
+  assert.match(desktopShell, /event\.source !== frame\.contentWindow/);
+  assert.match(desktopShell, /event\.origin !== "http:\/\/127\.0\.0\.1:3211"/);
+  assert.match(desktopShell, /invoke\("restart_app"\)/);
 });
 
 test('AI Reasoning skips unchanged DOM renders and duplicate queue renders', () => {

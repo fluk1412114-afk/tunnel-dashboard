@@ -90,6 +90,25 @@ test('imports the existing profile as Legacy Default without rewriting it',async
   }finally{await fs.rm(root,{recursive:true,force:true});}
 });
 
+test('exposes every Tunnel log file so Live Activity can read non-legacy logs',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'td-multi-logs-'));
+  try{
+    const store=path.join(root,'store'),local=path.join(root,'local');
+    const manager=createTunnelManager({store,localStore:local,legacyProfile:path.join(root,'remote-mcp.yaml'),legacyCredential:path.join(root,'legacy.dpapi'),tunnelExe:path.join(root,'tunnel-client.exe'),bridgeCommand:'node bridge',project:root,serenaExe:path.join(root,'serena.exe'),probePort:async()=>false});
+    const item=await manager.create({name:'R2',tunnelId:'tunnel_abcdefgh',apiKey:'test-api-key-not-real-123456789'});
+    const sources=await manager.logSources();
+    const legacy=sources.find(source=>source.id==='legacy'),managed=sources.find(source=>source.id===item.id);
+    assert.equal(legacy.legacy,true);
+    assert.equal(legacy.activityFile,path.join(store,'activity.jsonl'));
+    assert.equal(legacy.logFile,path.join(store,'tunnel-client.log'));
+    assert.equal(managed.legacy,false);
+    assert.equal(managed.name,'R2');
+    assert.equal(managed.directory,path.join(store,'tunnels',item.id));
+    assert.equal(managed.activityFile,path.join(store,'tunnels',item.id,'activity.jsonl'));
+    assert.equal(managed.logFile,path.join(store,'tunnels',item.id,'tunnel-client.log'));
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+});
+
 test('deletes a stopped managed Tunnel, removes its credential, and archives its files',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'td-multi-delete-'));
   try{

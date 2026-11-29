@@ -27,10 +27,21 @@ const parseTunnelId=text=>{
   return line?line.slice(line.indexOf(':')+1).trim().replaceAll('"','').replaceAll("'",""):'';
 };
 
+export const MCP_WAITING_TIMEOUT_MS = 60000;
+export const MCP_WAITING_WARNING = 'MCP Bridge ไม่ตอบสนอง · ตรวจสอบ log';
+// Exported so mcp-status.test.mjs can check the three card states without a live Bridge.
+export function evaluateTunnelStatus({ running = false, ready = false, toolsCount = 0, waitingSince = 0, now = Date.now(), timeoutMs = MCP_WAITING_TIMEOUT_MS } = {}) {
+  if (running && ready && Number(toolsCount) > 0) return { state: 'ready', text: 'พร้อมใช้งาน', waitingSince: 0 };
+  if (!running) return { state: 'disconnected', text: 'ไม่ได้เชื่อมต่อ', waitingSince: 0 };
+  const since = Number(waitingSince) > 0 ? Number(waitingSince) : now;
+  if (now - since >= timeoutMs) return { state: 'warning', text: MCP_WAITING_WARNING, waitingSince: since };
+  return { state: 'waiting', text: 'Tunnel ทำงานอยู่ · รอ MCP tools', waitingSince: since };
+}
 export function createTunnelManager(options){
   const {store,localStore,legacyProfile,legacyCredential,tunnelExe,bridgeCommand,project,serenaExe}=options;
   const registryFile=path.join(store,'multi-tunnel','registry.json');
   const locks=new Map(),startLocks=new Map(),healthFailures=new Map(),reconnectLocks=new Set(),reconnectState=new Map();
+  const mcpWaitingSince=new Map();
   let registryQueue=Promise.resolve(),registryInitPromise=null;
 
   const instanceDir=id=>path.join(store,'tunnels',id);
@@ -127,7 +138,9 @@ export function createTunnelManager(options){
     }
     const ready=instance.legacy?listening&&await legacyBridgeReady():listening&&await bridgeReady(instance);
     const bridgeStatus=await fs.readFile(bridgeStatusFile(instance.id),'utf8').then(JSON.parse).catch(()=>null);
-    return {...instance,running:listening,ready,bridgeStatus,pid:pidAlive(pid)?pid:null,logFile:logFile(instance.id),profileFile:profileFile(instance.id)};
+    const view=evaluateTunnelStatus({running:listening,ready,toolsCount:Number(bridgeStatus?.toolsCount)||0,waitingSince:mcpWaitingSince.get(instance.id)});
+    if(view.waitingSince)mcpWaitingSince.set(instance.id,view.waitingSince);else mcpWaitingSince.delete(instance.id);
+    return {...instance,running:listening,ready,statusState:view.state,statusText:view.text,bridgeStatus,pid:pidAlive(pid)?pid:null,logFile:logFile(instance.id),profileFile:profileFile(instance.id)};
   }
   async function legacyBridgeReady(){
     try{const status=JSON.parse(await fs.readFile(bridgeStatusFile('legacy'),'utf8'));return status.startupId===options.legacyStartupId?.()&&status.ready===true&&Number(status.toolsCount)>0&&pidAlive(Number(status.bridgePid));}catch{return false;}
@@ -135,6 +148,11 @@ export function createTunnelManager(options){
   async function list(){
     const registry=await syncLegacyProfile(await readRegistry());
     return Promise.all(registry.instances.map(statusOf));
+  }
+  // Every Tunnel writes its own activity.jsonl and tunnel-client.log inside its data folder; the Legacy Tunnel keeps the shared Dashboard root.
+  async function logSources(){
+    const registry=await syncLegacyProfile(await readRegistry());
+    return registry.instances.map(instance=>({id:instance.id,name:String(instance.name||instance.id),legacy:instance.legacy===true,tunnelId:String(instance.tunnelId||''),directory:usageDir(instance.id),activityFile:path.join(usageDir(instance.id),'activity.jsonl'),logFile:logFile(instance.id)}));
   }
   async function create({name,tunnelId,apiKey}){
     return withRegistryLock(async()=>{
@@ -320,5 +338,5 @@ export function createTunnelManager(options){
       void start(instance.id,{automatic:true}).then(()=>{healthFailures.delete(instance.id);reconnectState.delete(instance.id);}).catch(error=>{retry.lastError=String(error?.message||error).slice(0,180);reconnectState.set(instance.id,retry);}).finally(()=>reconnectLocks.delete(instance.id));
     }
   }
-  return {list,create,update,start,stop,remove,pauseReconnect,monitor};
+  return {list,create,update,start,stop,remove,pauseReconnect,monitor,logSources};
 }

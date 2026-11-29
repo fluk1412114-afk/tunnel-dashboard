@@ -167,8 +167,16 @@ export async function startClaudeHttpGateway({ toolDefinitions, dataRoot }) {
   process.stderr.write(`[remote] Claude MCP HTTP ready at http://${host}:${port}/mcp (Bearer authentication enabled).\\n`);
 
   return async () => {
-    await new Promise(resolve => httpServer.close(() => resolve()));
-    await Promise.all([...sessions.values()].map(entry => entry.server.close().catch(() => {})));
+    const entries = [...sessions.values()];
     sessions.clear();
+    await Promise.all(entries.map(entry => entry.server.close().catch(() => {})));
+    await new Promise(resolve => {
+      let settled = false;
+      const finish = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(); } };
+      const timer = setTimeout(finish, 2000);
+      timer.unref?.();
+      httpServer.close(finish);
+      try { httpServer.closeAllConnections(); } catch {}
+    });
   };
 }

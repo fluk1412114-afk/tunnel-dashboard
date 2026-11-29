@@ -6,7 +6,7 @@ import * as z from 'zod/v4';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { appendRotatingJsonl } from './activity-log.mjs';
 import { registerEdgeBrowserTools } from './edge-browser.mjs';
@@ -153,19 +153,76 @@ async function safePath(input, mustExist = false) {
 }
 function textResult(value) { return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] }; }
 function errorResult(error) { return { isError: true, content: [{ type: 'text', text: String(error?.message || error) }] }; }
+// child.kill() ends only the root PID on Windows, so a timed-out command leaves its grandchildren
+// (pwsh, language servers) running. Stop the whole tree, but only after the PID is proven to still be
+// the process this Bridge spawned: same name, same direct parent, creation time within 5 s of spawn.
+const TREE_KILL_TIMEOUT_MS = 15000;
+function stopSpawnedProcessTree(pid, spawnedAt) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return Promise.resolve({ stopped: [], reason: 'invalid-pid' });
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "$target=[int]$env:TUNNEL_DASHBOARD_TARGET_PID;$spawnedAt=[int64]$env:TUNNEL_DASHBOARD_SPAWNED_AT;$bridge=[int]$env:TUNNEL_DASHBOARD_BRIDGE_PID",
+    "$root=Get-CimInstance Win32_Process -Filter ('ProcessId='+$target) -ErrorAction SilentlyContinue",
+    "if(!$root){[pscustomobject]@{stopped=@();reason='already-exited'}|ConvertTo-Json -Compress;exit 0}",
+    "$created=([DateTimeOffset]$root.CreationDate).ToUnixTimeMilliseconds()",
+    "if($root.Name -ine 'powershell.exe' -or [int]$root.ParentProcessId -ne $bridge -or $created -lt ($spawnedAt-5000) -or $created -gt ($spawnedAt+5000)){[pscustomobject]@{stopped=@();reason='identity-mismatch';name=[string]$root.Name;created=$created}|ConvertTo-Json -Compress;exit 0}",
+    "$all=@(Get-CimInstance Win32_Process)",
+    "$queue=[System.Collections.Generic.Queue[int]]::new();$seen=[System.Collections.Generic.HashSet[int]]::new();$order=[System.Collections.Generic.List[int]]::new()",
+    "$queue.Enqueue($target);[void]$seen.Add($target)",
+    "while($queue.Count -gt 0){$parent=$queue.Dequeue();[void]$order.Add($parent);foreach($p in $all){$id=[int]$p.ProcessId;if([int]$p.ParentProcessId -eq $parent -and $seen.Add($id)){$queue.Enqueue($id)}}}",
+    "$stopped=@()",
+    "for($i=$order.Count-1;$i -ge 0;$i--){$id=[int]$order[$i];$expected=$all|Where-Object {[int]$_.ProcessId -eq $id}|Select-Object -First 1;$current=Get-CimInstance Win32_Process -Filter ('ProcessId='+$id) -ErrorAction SilentlyContinue;if($current -and $expected -and $current.Name -eq $expected.Name -and [int]$current.ParentProcessId -eq [int]$expected.ParentProcessId -and [string]$current.CreationDate -eq [string]$expected.CreationDate){try{Stop-Process -Id $id -Force -ErrorAction Stop;$stopped+= $id}catch{}}}",
+    "[pscustomobject]@{stopped=$stopped;reason='killed'}|ConvertTo-Json -Compress"
+  ].join(String.fromCharCode(10));
+  return new Promise(resolve => {
+    execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+      encoding: 'utf8', windowsHide: true, timeout: TREE_KILL_TIMEOUT_MS,
+      env: { ...process.env, TUNNEL_DASHBOARD_TARGET_PID: String(pid), TUNNEL_DASHBOARD_SPAWNED_AT: String(spawnedAt), TUNNEL_DASHBOARD_BRIDGE_PID: String(process.pid) }
+    }, (error, stdout) => {
+      if (error) return resolve({ stopped: [], reason: 'kill-script-error', error: String(error.message || error) });
+      try { resolve(JSON.parse(String(stdout || '{}'))); } catch { resolve({ stopped: [], reason: 'unreadable-output' }); }
+    });
+  });
+}
+function describeTreeStop(result) {
+  const count = Array.isArray(result && result.stopped) ? result.stopped.length : 0;
+  if (count) return ', stopped ' + count + ' process(es)';
+  return ', no process stopped (' + ((result && result.reason) || 'unknown') + ')';
+}
+const MAX_CONCURRENT_POWERSHELL = 8;
+const activePowerShell = new Map();
+// Exported so a test can check duplicate and ceiling decisions without starting the Bridge.
+export function evaluatePowerShellGuard(key, running = activePowerShell, limit = MAX_CONCURRENT_POWERSHELL) {
+  if (running.has(key)) return { ok: false, reason: 'duplicate', pid: running.get(key) };
+  if (running.size >= limit) return { ok: false, reason: 'limit', limit };
+  return { ok: true };
+}
+function powerShellGuardError(verdict) {
+  if (verdict.reason === 'duplicate') return new Error('An identical PowerShell command is already running in this folder (PID ' + verdict.pid + '); wait for it to finish instead of starting a second one.');
+  return new Error('PowerShell process limit reached (' + verdict.limit + ' concurrent). Wait for a running command to finish.');
+}
 async function runPowerShell(command, cwd = PROJECT, timeoutMs = 30000, extraEnv = {}, onOutput = () => {}) {
   const working = await safePath(cwd, true);
+  const guardKey = JSON.stringify([working, command]);
+  const verdict = evaluatePowerShellGuard(guardKey);
+  if (!verdict.ok) throw powerShellGuardError(verdict);
   return await new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'RemoteSigned', '-Command', command], {
       cwd: working, windowsHide: true, env: { ...process.env, ...extraEnv }
     });
+    const spawnedAt = Date.now();
+    activePowerShell.set(guardKey, child.pid || 0);
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', d => { stdout = (stdout + d).slice(-24000); onOutput('stdout', d); });
      child.stderr.on('data', d => { stderr = (stderr + d).slice(-12000); onOutput('stderr', d); });
-    const timer = setTimeout(() => { child.kill(); reject(new Error(`PowerShell timed out after ${timeoutMs} ms`)); }, timeoutMs);
-    child.on('error', e => { clearTimeout(timer); reject(e); });
-    child.on('close', code => { clearTimeout(timer); resolve({ exitCode: code, stdout, stderr }); });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void stopSpawnedProcessTree(child.pid, spawnedAt).then(tree => { activePowerShell.delete(guardKey); reject(new Error('PowerShell timed out after ' + timeoutMs + ' ms' + describeTreeStop(tree))); });
+    }, timeoutMs);
+    child.on('error', e => { clearTimeout(timer); activePowerShell.delete(guardKey); reject(e); });
+    child.on('close', code => { clearTimeout(timer); activePowerShell.delete(guardKey); if (!timedOut) resolve({ exitCode: code, stdout, stderr }); });
   });
 }
 async function desktopAction(action, options = {}) {
@@ -175,14 +232,23 @@ async function desktopAction(action, options = {}) {
   if (options.delta !== undefined) args.push('-Delta', String(options.delta));
   if (options.button) args.push('-Button', options.button);
   if (options.outputPath) args.push('-OutputPath', options.outputPath);
+  const guardKey = JSON.stringify(['desktop', action, options]);
+  const verdict = evaluatePowerShellGuard(guardKey);
+  if (!verdict.ok) throw powerShellGuardError(verdict);
   return await new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', args, { windowsHide: true, env: { ...process.env, REMOTE_BRIDGE_TEXT: options.text || '', REMOTE_BRIDGE_KEY: options.key || '' } });
+    const spawnedAt = Date.now();
+    activePowerShell.set(guardKey, child.pid || 0);
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', d => stdout += d); child.stderr.on('data', d => stderr += d);
-    const timer = setTimeout(() => { child.kill(); reject(new Error('Desktop action timed out')); }, 15000);
-    child.on('error', e => { clearTimeout(timer); reject(e); });
-    child.on('close', code => { clearTimeout(timer); if (code) reject(new Error(stderr || stdout || `PowerShell exit ${code}`)); else resolve(stdout.trim()); });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void stopSpawnedProcessTree(child.pid, spawnedAt).then(tree => { activePowerShell.delete(guardKey); reject(new Error('Desktop action timed out' + describeTreeStop(tree))); });
+    }, 15000);
+    child.on('error', e => { clearTimeout(timer); activePowerShell.delete(guardKey); reject(e); });
+    child.on('close', code => { clearTimeout(timer); activePowerShell.delete(guardKey); if (timedOut) return; if (code) reject(new Error(stderr || stdout || 'PowerShell exit ' + code)); else resolve(stdout.trim()); });
   });
 }
 
@@ -350,12 +416,17 @@ let previousBridge = { status: 'not-checked' };
 if (process.env.TUNNEL_DASHBOARD_SKIP_HANDOVER === '1') {
   previousBridge = { status: 'skipped-for-test' };
 } else {
+  let unreleased = 0;
   for (let attempt = 0; attempt < 60; attempt++) {
     previousBridge = await requestPreviousBridgeHandover();
-    if (!['busy', 'ended-before-release', 'already-draining'].includes(previousBridge.status)) break;
+    if (['busy', 'ended-before-release', 'already-draining'].includes(previousBridge.status)) unreleased++;
+    else break;
+    if (unreleased >= 20 && ['timeout', 'ended-before-release', 'already-draining'].includes(previousBridge.status)) break;
     await delay(500);
   }
-  if (['busy', 'timeout', 'ended-before-release', 'already-draining'].includes(previousBridge.status)) {
+  if (['timeout', 'ended-before-release', 'already-draining'].includes(previousBridge.status)) {
+    process.stderr.write('[remote] Previous Bridge did not release handover (' + previousBridge.status + '); starting the new Bridge anyway.' + "\\n");
+  } else if (previousBridge.status === 'busy') {
     throw new Error('Previous MCP Bridge is still active; refusing to start a second Edge listener. Retry after it becomes idle.');
   }
 }

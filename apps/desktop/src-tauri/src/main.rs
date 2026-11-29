@@ -13,7 +13,7 @@ use std::{
 
 use tauri::{
     menu::{Menu, MenuItem},
-    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, State, WindowEvent,
 };
 
@@ -30,6 +30,9 @@ struct BackendState {
 
 struct TrayState {
     enabled: bool,
+    // Tauri v2 tray handles are reference-counted: the icon is removed when the last
+    // handle drops, so the built handle must stay in managed state for the app lifetime.
+    icon: Mutex<Option<TrayIcon>>,
 }
 
 fn backend_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -280,6 +283,11 @@ fn reveal_dashboard(app: &AppHandle) {
     }
 }
 
+#[tauri::command]
+fn restart_app(app: AppHandle) {
+    app.restart();
+}
+
 fn tray_enabled() -> bool {
     let appdata = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     fs::read_to_string(appdata.join("TunnelDashboard").join("tray-enabled.txt"))
@@ -294,7 +302,10 @@ fn main() {
         }))
         .setup(|app| {
             let tray_active = tray_enabled();
-            app.manage(TrayState { enabled: tray_active });
+            app.manage(TrayState {
+                enabled: tray_active,
+                icon: Mutex::new(None),
+            });
             if tray_active {
                 let open = MenuItem::with_id(app, "open", "Open Dashboard", true, None::<&str>)?;
                 let exit = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
@@ -316,7 +327,13 @@ fn main() {
                         }
                     });
                 if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
-                tray.build(app)?;
+                let icon = tray.build(app)?;
+                let state = app.state::<TrayState>();
+                let mut slot = match state.icon.lock() {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                *slot = Some(icon);
             }
             Ok(())
         })
@@ -335,7 +352,7 @@ fn main() {
             }
         })
         .manage(BackendState::default())
-        .invoke_handler(tauri::generate_handler![ensure_backend])
+        .invoke_handler(tauri::generate_handler![ensure_backend, restart_app])
         .run(tauri::generate_context!())
         .expect("error while running Tunnel Dashboard desktop application");
 }

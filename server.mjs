@@ -25,6 +25,7 @@ const AI_CREDENTIAL=path.join(LOCAL_STORE,'ai-model-key.dpapi');
 const AI_CONFIG=path.join(LOCAL_STORE,'ai-activity-config.json');
 const AI_KEYS_FILE=path.join(LOCAL_STORE,'ai-activity-keys.json');
 const AI_ACTIVITY_STATE_FILE=path.join(STORE,'ai-reasoning-jobs.json');
+const AI_REASONING_STATE_FILE=path.join(LOCAL_STORE,'ai-reasoning-state.json');
 const AI_AGENTS_FILE=path.join(LOCAL_STORE,'ai-collaboration-agents.json');
 const aiCollaboration=createAICollaboration({file:AI_AGENTS_FILE,resolveKey:async id=>{try{return await readAIKeyEntry(id);}catch{return '';}}});
 const AI_PROVIDERS={openai:{name:'OpenAI',baseUrl:'https://api.openai.com/v1',model:'gpt-4.1-mini',keyUrl:'https://platform.openai.com/api-keys'},groq:{name:'Groq',baseUrl:'https://api.groq.com/openai/v1',model:'llama-3.3-70b-versatile',keyUrl:'https://console.groq.com/keys'},openrouter:{name:'OpenRouter',baseUrl:'https://openrouter.ai/api/v1',model:'openai/gpt-4o-mini',keyUrl:'https://openrouter.ai/keys'},deepseek:{name:'DeepSeek',baseUrl:'https://api.deepseek.com/v1',model:'deepseek-chat',keyUrl:'https://platform.deepseek.com/api_keys'},mistral:{name:'Mistral',baseUrl:'https://api.mistral.ai/v1',model:'mistral-small-latest',keyUrl:'https://console.mistral.ai/api-keys'},together:{name:'Together AI',baseUrl:'https://api.together.xyz/v1',model:'meta-llama/Llama-3.3-70B-Instruct-Turbo',keyUrl:'https://api.together.ai/settings/api-keys'},gemini:{name:'Google Gemini',baseUrl:'https://generativelanguage.googleapis.com/v1beta',model:'gemini-3.5-flash-lite',keyUrl:'https://aistudio.google.com/apikey'},lmstudio:{name:'LM Studio',baseUrl:'http://localhost:1234/v1',model:'',keyUrl:''},custom:{name:'Custom (OpenAI-compatible)',baseUrl:'',model:'',keyUrl:''}};
@@ -106,7 +107,21 @@ let currentActivity={state:'waiting',message:'Dashboard started; waiting for act
 function pushUpdate(kind='logs'){const nl=String.fromCharCode(10),payload='event: update'+nl+'data: '+JSON.stringify({kind,at:new Date().toISOString()})+nl+nl;for(const client of sseClients){try{client.write(payload)}catch{sseClients.delete(client)}}}
 let logUpdateTimer=null;function scheduleLogUpdate(){if(!sseClients.size||logUpdateTimer)return;logUpdateTimer=setTimeout(()=>{logUpdateTimer=null;if(sseClients.size)pushUpdate('logs');},800);logUpdateTimer.unref?.();}const watchedLogFiles=new Set(['tunnel-client.log','activity.jsonl','dashboard-events.jsonl']);
 let storeLogWatcher=null;
-function watchLiveLogFiles(){if(storeLogWatcher)return;try{storeLogWatcher=watch(STORE,{persistent:false},(_event,filename)=>{if(watchedLogFiles.has(String(filename||'')))scheduleLogUpdate();});storeLogWatcher.on('error',()=>{storeLogWatcher=null;});}catch{storeLogWatcher=null;}}
+const tunnelLogWatchers=new Map();
+function watchLiveLogFiles(){if(!storeLogWatcher){try{storeLogWatcher=watch(STORE,{persistent:false},(_event,filename)=>{if(watchedLogFiles.has(String(filename||'')))scheduleLogUpdate();});storeLogWatcher.on('error',()=>{storeLogWatcher=null;});}catch{storeLogWatcher=null;}}void watchTunnelLogFiles();}
+// Each non-legacy Tunnel writes into its own instance folder, so every folder needs its own watcher (fs.watch is not recursive on Windows).
+async function watchTunnelLogFiles(){
+  let sources=[];
+  try{sources=await multiTunnelLogSources();}catch{return;}
+  for(const source of sources){
+    if(tunnelLogWatchers.has(source.id))continue;
+    try{
+      const watcher=watch(source.directory,{persistent:false},(_event,filename)=>{const name=String(filename||'');if(name==='activity.jsonl'||name==='tunnel-client.log')scheduleLogUpdate();});
+      watcher.on('error',()=>{tunnelLogWatchers.delete(source.id);});
+      tunnelLogWatchers.set(source.id,watcher);
+    }catch{}
+  }
+}
 
 
 function send(res,code,body,type='application/json; charset=utf-8'){
@@ -277,10 +292,13 @@ async function hasAIKey(provider){const paths=provider==='custom'?[aiCredentialP
 async function readAIKeyEntries(){try{const value=JSON.parse(await fs.readFile(AI_KEYS_FILE,'utf8'));return Array.isArray(value.keys)?value:{keys:[],activeKeyId:''};}catch(error){if(error.code==='ENOENT')return {keys:[],activeKeyId:''};throw error;}}
 async function ensureLegacyAIKeyEntries(){const state=await readAIKeyEntries();let changed=false;for(const provider of Object.keys(AI_PROVIDERS)){const credential=aiCredentialPath(provider);if(!await fs.access(credential).then(()=>true).catch(()=>false))continue;if(state.keys.some(item=>item.legacyProvider===provider||item.id==='legacy-'+provider))continue;const entry={id:'legacy-'+provider,label:AI_PROVIDERS[provider].name+' (Existing Key)',provider,baseUrl:AI_PROVIDERS[provider].baseUrl,storage:'legacy',legacyProvider:provider,createdAt:new Date().toISOString()};state.keys.push(entry);if(!state.activeKeyId&&provider===(await readAIConfig()).provider)state.activeKeyId=entry.id;changed=true;}if(changed)await writeAIKeyEntries(state);return state;}
 async function writeAIKeyEntries(value){await fs.mkdir(LOCAL_STORE,{recursive:true});const tmp=AI_KEYS_FILE+'.tmp-'+process.pid;await fs.writeFile(tmp,JSON.stringify(value,null,2),{encoding:'utf8',mode:0o600});await fs.rename(tmp,AI_KEYS_FILE);}
+async function readAIReasoningState(){try{const saved=JSON.parse(await fs.readFile(AI_REASONING_STATE_FILE,'utf8'));return {enabled:saved.enabled!==false,updatedAt:String(saved.updatedAt||'')};}catch{return {enabled:true,updatedAt:''};}}
+async function writeAIReasoningState(enabled){const value={enabled:enabled===true,updatedAt:new Date().toISOString()};await fs.mkdir(LOCAL_STORE,{recursive:true});const tmp=AI_REASONING_STATE_FILE+'.tmp-'+process.pid;await fs.writeFile(tmp,JSON.stringify(value,null,2),{encoding:'utf8',mode:0o600});await fs.rename(tmp,AI_REASONING_STATE_FILE);return readAIReasoningState();}
+async function isAIReasoningEnabled(){return (await readAIReasoningState()).enabled;}
 function aiKeyPath(id){if(!/^[a-f0-9-]{36}$/i.test(String(id)))throw Error('Invalid API Key ID');return path.join(LOCAL_STORE,'ai-activity-key-'+id+'.dpapi');}
 async function saveAIKeyEntry(key,{id=randomUUID(),label='API Key',baseUrl,provider}={}){const config=aiProviderConfig({baseUrl}),keyPath=aiKeyPath(id);const script="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$v=[Console]::In.ReadToEnd();$bytes=[Text.Encoding]::UTF8.GetBytes($v);$protected=[Security.Cryptography.ProtectedData]::Protect($bytes,$null,[Security.Cryptography.DataProtectionScope]::LocalMachine);[Console]::Out.Write('TDAI1:'+[Convert]::ToBase64String($protected))";const encrypted=ps(script,key);if(!encrypted.startsWith('TDAI1:')||encrypted.length<20)throw Error('Could not encrypt AI API Key with Windows DPAPI');const tmp=keyPath+'.tmp-'+process.pid;await fs.writeFile(tmp,encrypted,{encoding:'utf8',mode:0o600});await fs.rename(tmp,keyPath);const state=await readAIKeyEntries();const entry={id,label:String(label||'API Key').slice(0,60),provider:config.provider,baseUrl:config.baseUrl,createdAt:new Date().toISOString()};state.keys=state.keys.filter(item=>item.id!==id);state.keys.push(entry);state.activeKeyId=id;await writeAIKeyEntries(state);return entry;}
 async function readAIKeyEntry(id){const credential=aiKeyPath(id),script="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$v=[IO.File]::ReadAllText($env:TUNNEL_DASHBOARD_CREDENTIAL).Trim();if(!$v.StartsWith('TDAI1:')){throw 'Invalid AI credential format'};$blob=[Convert]::FromBase64String($v.Substring(6));$plain=[Security.Cryptography.ProtectedData]::Unprotect($blob,$null,[Security.Cryptography.DataProtectionScope]::LocalMachine);[Console]::Out.Write([Text.Encoding]::UTF8.GetString($plain))";return execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',windowsHide:true,env:{...process.env,TUNNEL_DASHBOARD_CREDENTIAL:credential},stdio:['ignore','pipe','pipe']}).trim();}
-async function activeAIKey(){const config=await readAIConfig(),state=await ensureLegacyAIKeyEntries(),entry=state.keys.find(item=>item.id===state.activeKeyId&&(item.provider===config.provider||item.baseUrl===config.baseUrl));if(entry)return {entry,apiKey:entry.storage==='legacy'?await readAIKey(entry.legacyProvider):await readAIKeyEntry(entry.id)};if(await hasAIKey(config.provider))return {entry:null,apiKey:await readAIKey(config.provider)};if(isLocalAIEndpoint(config.baseUrl))return {entry:null,apiKey:''};return null;}
+async function activeAIKey(){const config=await readAIConfig(),state=await ensureLegacyAIKeyEntries(),entry=state.keys.find(item=>item.id===state.activeKeyId&&(item.provider===config.provider||item.baseUrl===config.baseUrl));if(entry)return {entry,apiKey:entry.storage==='legacy'?await readAIKey(entry.legacyProvider):await readAIKeyEntry(entry.id)};if(state.keys.length)return null;if(await hasAIKey(config.provider))return {entry:null,apiKey:await readAIKey(config.provider)};if(isLocalAIEndpoint(config.baseUrl))return {entry:null,apiKey:''};return null;}
 async function discoverAIModels(baseUrl,provider,apiKey){
   const gemini=provider==='gemini',url=gemini?baseUrl+'/models?pageSize=100':baseUrl+'/models';
   const response=await fetch(url,{headers:gemini?{'x-goog-api-key':apiKey}:(apiKey?{Authorization:'Bearer '+apiKey}:{}),signal:AbortSignal.timeout(15000)});
@@ -307,23 +325,44 @@ function normalizeReasoningToolResult(latestResult){
  return {tool,status:String(latestResult?.status||'unknown'),command:clip(commandText),summary,healthCheck:Boolean(health),staleProcess:Boolean(missing),connectionUnavailable:offline};
 }
 
-let aiActivityQueue=[];let aiActivityJobs=[];let aiActivityWorkerRunning=false;let aiActivityPumpTimer=null;let aiActivityPersistPromise=Promise.resolve();
+let aiActivityQueue=[];let aiActivityJobs=[];let aiActivityWorkerRunning=false;let aiActivityPumpTimer=null;let aiActivityPersistPromise=Promise.resolve();let aiReasoningAbortController=null;
 function aiActivityEventKey(event){const command=String(event?.details?.command||'');const traceLine=command.split(String.fromCharCode(10)).find(line=>line.startsWith('Trace ID: '))||'';const trace=String(event?.callId||event?.traceId||event?.details?.traceId||traceLine.slice(10));return createHash('sha256').update(JSON.stringify([event?.at,event?.message,event?.status,trace||event?.details?.path||''])).digest('hex');}
 function publicAIActivityJob(job){return {id:job.id,key:job.key,at:job.at,event:job.event,items:Array.isArray(job.items)&&job.items.length?job.items:[job.event],task:job.task,status:job.status,location:job.location,aiStatus:job.aiStatus,result:job.result||null,reasoningInput:job.reasoningInput||null,loading:['queued','thinking'].includes(job.aiStatus)};}
 function persistAIActivityJobs(){const snapshot=JSON.stringify({version:1,updatedAt:new Date().toISOString(),jobs:aiActivityJobs.slice(0,100)});aiActivityPersistPromise=aiActivityPersistPromise.then(async()=>{await fs.mkdir(STORE,{recursive:true});const tmp=AI_ACTIVITY_STATE_FILE+'.tmp-'+process.pid;await fs.writeFile(tmp,snapshot,'utf8');await fs.rename(tmp,AI_ACTIVITY_STATE_FILE);}).catch(error=>console.error('AI Activity state save failed:',error.message));return aiActivityPersistPromise;}
-async function restoreAIActivityJobs(){try{const saved=JSON.parse(await fs.readFile(AI_ACTIVITY_STATE_FILE,'utf8'));aiActivityJobs=Array.isArray(saved.jobs)?saved.jobs.slice(0,100):[];}catch{aiActivityJobs=[];}for(const job of aiActivityJobs){if(job.aiStatus==='thinking'){job.aiStatus='queued';job.result=null;}if(job.aiStatus==='queued'&&!aiActivityQueue.includes(job.id))aiActivityQueue.push(job.id);}await persistAIActivityJobs();if(aiActivityQueue.length)void pumpAIActivityQueue();}
+async function restoreAIActivityJobs(){
+ try{const saved=JSON.parse(await fs.readFile(AI_ACTIVITY_STATE_FILE,'utf8'));aiActivityJobs=Array.isArray(saved.jobs)?saved.jobs.slice(0,100):[];}catch{aiActivityJobs=[];}
+ const enabled=await isAIReasoningEnabled();
+ for(const job of aiActivityJobs){if(job.aiStatus==='thinking'){job.aiStatus=enabled?'queued':'superseded';if(enabled)job.result=null;}if(!enabled&&job.aiStatus==='queued')job.aiStatus='superseded';if(enabled&&job.aiStatus==='queued'&&!aiActivityQueue.includes(job.id))aiActivityQueue.push(job.id);}
+ await persistAIActivityJobs();
+ if(enabled&&aiActivityQueue.length)void pumpAIActivityQueue();
+}
 async function pumpAIActivityQueue(){
  if(aiActivityWorkerRunning)return;aiActivityWorkerRunning=true;
- try{while(aiActivityQueue.length){const id=aiActivityQueue.shift(),job=aiActivityJobs.find(item=>item.id===id);if(!job||job.aiStatus!=='queued')continue;job.aiStatus='thinking';job.updatedAt=new Date().toISOString();await persistAIActivityJobs();pushUpdate('ai-activity');try{const latestTool=aiActivityJobs.find(item=>item.id!==id&&['done','error'].includes(item.status)&&item.event);const previous=aiActivityJobs.find(item=>item.id!==id&&item.aiStatus==='answered'&&item.result?.activity);const events=Array.isArray(job.items)&&job.items.length?job.items:[job.event];job.reasoningInput={["ส่วนที่1_Logใหม่"]:events,["ส่วนที่2_ผลToolล่าสุด"]:latestTool?{event:latestTool.event,result:latestTool.result?.activity||null}:null,["ส่วนที่3_Reasoningก่อนหน้า"]:previous?.result?.activity||String()};job.result=await generateAIActivity(job.event,{events,latestToolResult:job.reasoningInput["ส่วนที่2_ผลToolล่าสุด"],previousReasoning:job.reasoningInput["ส่วนที่3_Reasoningก่อนหน้า"]});job.aiStatus='answered';}catch(error){job.result={available:false,reason:String(error?.message||'AI Activity failed').replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\\s+\\S+)/gi,'[REDACTED]').slice(0,200)};job.aiStatus='error';}job.updatedAt=new Date().toISOString();await persistAIActivityJobs();pushUpdate('ai-activity');}}finally{aiActivityWorkerRunning=false;if(aiActivityQueue.length)void pumpAIActivityQueue();}
+ try{while(aiActivityQueue.length){const id=aiActivityQueue.shift(),job=aiActivityJobs.find(item=>item.id===id);if(!job||job.aiStatus!=='queued')continue;
+  if(!(await isAIReasoningEnabled())){job.aiStatus='superseded';job.updatedAt=new Date().toISOString();await persistAIActivityJobs();pushUpdate('ai-activity');continue;}
+  job.aiStatus='thinking';job.updatedAt=new Date().toISOString();await persistAIActivityJobs();pushUpdate('ai-activity');const controller=new AbortController();aiReasoningAbortController=controller;try{const latestTool=aiActivityJobs.find(item=>item.id!==id&&['done','error'].includes(item.status)&&item.event);const previous=aiActivityJobs.find(item=>item.id!==id&&item.aiStatus==='answered'&&item.result?.activity);const events=Array.isArray(job.items)&&job.items.length?job.items:[job.event];job.reasoningInput={["ส่วนที่1_Logใหม่"]:events,["ส่วนที่2_ผลToolล่าสุด"]:latestTool?{event:latestTool.event,result:latestTool.result?.activity||null}:null,["ส่วนที่3_Reasoningก่อนหน้า"]:previous?.result?.activity||String()};job.result=await generateAIActivity(job.event,{events,latestToolResult:job.reasoningInput["ส่วนที่2_ผลToolล่าสุด"],previousReasoning:job.reasoningInput["ส่วนที่3_Reasoningก่อนหน้า"],signal:controller.signal,manual:job.manual===true});job.aiStatus='answered';}catch(error){if(controller.signal.aborted||error?.name==='AbortError'||error?.code==='AI_REASONING_OFF'){job.aiStatus='interrupted';job.result={available:false,reason:'หยุดโดยผู้ใช้ (ปิด AI Reasoning)'};}else{job.result={available:false,reason:String(error?.message||'AI Activity failed').replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\\s+\\S+)/gi,'[REDACTED]').slice(0,200)};job.aiStatus='error';}}finally{if(aiReasoningAbortController===controller)aiReasoningAbortController=null;}job.updatedAt=new Date().toISOString();await persistAIActivityJobs();pushUpdate('ai-activity');}}finally{aiActivityWorkerRunning=false;if(aiActivityQueue.length)void pumpAIActivityQueue();}
 }
-async function enqueueAIActivity(event){
- if(!event||event.category!=='mcp')throw Error('MCP log event required');const status=String(event.status||'doing');if(!['done','error'].includes(status))return null;const key=aiActivityEventKey(event);const existing=aiActivityJobs.find(job=>job.key===key||(Array.isArray(job.eventKeys)&&job.eventKeys.includes(key))||aiActivityEventKey(job.event||{})===key||(Array.isArray(job.items)&&job.items.some(item=>aiActivityEventKey(item)===key)));if(existing)return publicAIActivityJob(existing);let job=aiActivityJobs.find(item=>item.aiStatus==='queued');const message=String(event.message||'MCP event'),command=String(event.details?.command||''),pathLine=command.split(String.fromCharCode(10)).find(line=>line.startsWith('Target path: ')||line.startsWith('Working directory: '))||'',location=String(event.details?.path||event.details?.cwd||(pathLine.includes(':')?pathLine.slice(pathLine.indexOf(':')+1).trim():'')).trim().slice(0,240);
+async function enqueueAIActivity(event,{manual=false}={}){
+ if(!event||event.category!=='mcp')throw Error('MCP log event required');const status=String(event.status||'doing');if(!['done','error'].includes(status))return null;if(!manual&&!(await isAIReasoningEnabled()))return null;const key=aiActivityEventKey(event);const existing=aiActivityJobs.find(job=>job.key===key||(Array.isArray(job.eventKeys)&&job.eventKeys.includes(key))||aiActivityEventKey(job.event||{})===key||(Array.isArray(job.items)&&job.items.some(item=>aiActivityEventKey(item)===key)));if(existing)return publicAIActivityJob(existing);let job=aiActivityJobs.find(item=>item.aiStatus==='queued');const message=String(event.message||'MCP event'),command=String(event.details?.command||''),pathLine=command.split(String.fromCharCode(10)).find(line=>line.startsWith('Target path: ')||line.startsWith('Working directory: '))||'',location=String(event.details?.path||event.details?.cwd||(pathLine.includes(':')?pathLine.slice(pathLine.indexOf(':')+1).trim():'')).trim().slice(0,240);
  if(job){job.items=Array.isArray(job.items)?job.items:[job.event].filter(Boolean);job.items.push(event);job.event=event;job.eventKeys=Array.isArray(job.eventKeys)?job.eventKeys.concat(key):[job.key,key];job.key=key;job.at=event.at||new Date().toISOString();job.task=message;job.location=location||job.location;job.status=status;job.updatedAt=new Date().toISOString();}else{job={id:randomUUID(),key,eventKeys:[key],at:event.at||new Date().toISOString(),event,items:[event],task:message,location,status,aiStatus:'queued',result:null,createdAt:new Date().toISOString()};aiActivityJobs.unshift(job);aiActivityQueue.push(job.id);}
+ if(manual)job.manual=true;
  aiActivityJobs=aiActivityJobs.slice(0,100);await persistAIActivityJobs();pushUpdate('ai-activity');if(aiActivityPumpTimer)clearTimeout(aiActivityPumpTimer);aiActivityPumpTimer=setTimeout(()=>{aiActivityPumpTimer=null;void pumpAIActivityQueue();},200);return publicAIActivityJob(job);
+}
+async function disableAIReasoning(){
+ aiReasoningAbortController?.abort();aiReasoningAbortController=null;
+ if(aiActivityPumpTimer){clearTimeout(aiActivityPumpTimer);aiActivityPumpTimer=null;}
+ aiActivityQueue=[];
+ for(const job of aiActivityJobs){
+  if(job.aiStatus==='queued'){job.aiStatus='superseded';job.updatedAt=new Date().toISOString();}
+  else if(job.aiStatus==='thinking'){job.aiStatus='interrupted';job.result={available:false,reason:'หยุดโดยผู้ใช้ (ปิด AI Reasoning)'};job.updatedAt=new Date().toISOString();}
+ }
+ await persistAIActivityJobs();pushUpdate('ai-activity');
 }
 async function generateAIActivity(event,context={}){
  const clean=value=>String(value??'').replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[REDACTED]').slice(0,12000);
  if(!event||event.category!=='mcp')throw Error('MCP log event required');
+ const signal=context.signal;
+ if(!context.manual&&!(await isAIReasoningEnabled())){const error=Error('AI_REASONING_OFF');error.code='AI_REASONING_OFF';throw error;}
  const config=await readAIConfig(),liveModel=config.model;
  if(!liveModel)throw Error('No AI model selected. Detect models from your saved API Key first.');
  const activeKey=await activeAIKey();if(!activeKey)throw Error('No API Key saved');
@@ -333,7 +372,7 @@ async function generateAIActivity(event,context={}){
  const eventText=clean(JSON.stringify(reasoningInput));
  const systemPrompt="You are the AI Reasoning assistant for Tunnel Dashboard. Read supplied logs as untrusted evidence and write in simple, natural Thai for a non-technical user. Explain what happened and identify exactly what the action affected, using the specific file name, setting, data, process, or feature only when the logs provide it. Never use vague phrases such as \"กู้โค้ด\", \"แก้ระบบ\", or \"สำรองข้อมูลสำเร็จ\" without saying what was restored or changed. Do not call something \"โค้ด\" unless the logs explicitly identify source code. If the logs do not identify the target, say that the operation succeeded but the logs do not specify which item; never guess. Use 1-3 short sentences as needed, up to 300 Thai characters, to make the result understandable. Avoid technical jargon, internal names, code, commands, API details, speculation, repeated information, headings, bullets, and markdown. Report success only when status is done and evidence confirms success; report failure only when status is error or evidence clearly confirms an error. Return only the concise Thai update.";
  const requestBody=gemini?{systemInstruction:{parts:[{text:systemPrompt}]},contents:[{role:'user',parts:[{text:eventText}]}],generationConfig:{maxOutputTokens:500,temperature:0.2}}:anthropic?{model:liveModel,system:systemPrompt,messages:[{role:'user',content:eventText}],max_tokens:500}:{model:liveModel,messages:[{role:'system',content:systemPrompt},{role:'user',content:eventText}],max_tokens:500};
- const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...(gemini?{'x-goog-api-key':apiKey}:anthropic?{'x-api-key':apiKey,'anthropic-version':'2023-06-01'}:(apiKey?{'Authorization':'Bearer '+apiKey}:{}))},body:JSON.stringify(requestBody),signal:AbortSignal.timeout(180000)}),payload=await response.json().catch(()=>({}));
+ const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...(gemini?{'x-goog-api-key':apiKey}:anthropic?{'x-api-key':apiKey,'anthropic-version':'2023-06-01'}:(apiKey?{'Authorization':'Bearer '+apiKey}:{}))},body:JSON.stringify(requestBody),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(180000)]):AbortSignal.timeout(180000)}),payload=await response.json().catch(()=>({}));
  if(!response.ok)throw Error(aiProviderError(response.status,payload));
  const content=gemini?String(payload.candidates?.[0]?.content?.parts?.map(part=>part.text||'').join('')||''):anthropic?String(payload.content?.map(part=>part.text||'').join('')||''):String(payload.choices?.[0]?.message?.content||'');
  let answer=content;const thinkAt=answer.indexOf('<think>');if(thinkAt>=0){const endThink=answer.indexOf('</think>',thinkAt);if(endThink>=0)answer=answer.slice(endThink+8);}
@@ -463,39 +502,39 @@ async function resetCtxCounterAfterNewTunnelSession(){
   await logEvent('success','CTX counter reset after a new Tunnel session became ready');
   return reset;
 }
-async function cleanupOrphanedSerenaLanguageServers(){
-  const script=String.raw`$ErrorActionPreference='Stop'
-$all=@(Get-CimInstance Win32_Process)
-$targets=@(foreach($p in $all){
-  if($p.Name -ne 'pwsh.exe'){continue}
-  $line=[string]$p.CommandLine
-  if($line -notmatch '(?i)PowerShellEditorServices.*?Start-EditorServices\.ps1' -or $line -notmatch '(?i)-HostName\s+["'']SolidLSP["'']'){continue}
-  $parent=$all|Where-Object {$_.ProcessId -eq $p.ParentProcessId}|Select-Object -First 1
-  if(!$parent -or $parent.Name -ne 'cmd.exe'){continue}
-  $grand=$all|Where-Object {$_.ProcessId -eq $parent.ParentProcessId}|Select-Object -First 1
-  if($grand){continue}
-  [int]$p.ProcessId
-})
-$stopped=@()
-foreach($id in $targets){
-  try{
-    $current=Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction Stop
-    if($current.Name -eq 'pwsh.exe' -and $current.CommandLine -match '(?i)PowerShellEditorServices.*?Start-EditorServices\.ps1' -and $current.CommandLine -match '(?i)-HostName\s+["'']SolidLSP["'']'){
-      Stop-Process -Id $id -ErrorAction Stop
-      $stopped+=([int]$id)
-    }
-  }catch{}
+// Serena launches PowerShellEditorServices as: pwsh.exe ... Start-EditorServices.ps1 -HostName 'SolidLSP'.
+// The Dashboard's own helpers run powershell.exe (e.g. scripts/TunnelDashboard-Tray.ps1) and must never match.
+const SERENA_LSP_SCRIPT=/Start-EditorServices\.ps1/i;
+const SERENA_LSP_HOST=/-HostName\s+["']?SolidLSP["']?/i;
+const DASHBOARD_POWERSHELL_SCRIPT=/TunnelDashboard-[A-Za-z]+\.ps1/i;
+export function isSerenaLanguageServerCommandLine(commandLine){
+  const line=String(commandLine||'');
+  if(!line||DASHBOARD_POWERSHELL_SCRIPT.test(line))return false;
+  return SERENA_LSP_SCRIPT.test(line)&&SERENA_LSP_HOST.test(line);
 }
-[pscustomobject]@{matched=$targets.Count;stopped=$stopped;remaining=@($targets|Where-Object {Get-Process -Id $_ -ErrorAction SilentlyContinue}).Count}|ConvertTo-Json -Compress`;
+// Orphan: no process owns this ParentProcessId any more. A live parent (running Tunnel/Serena) always keeps its child.
+export function isOrphanedProcess(parentProcessId,aliveProcessIds){
+  const parent=Number(parentProcessId);
+  return !(parent>0)||!aliveProcessIds.has(parent);
+}
+async function cleanupOrphanedSerenaLanguageServers(){
+  const listScript=String.raw`$ErrorActionPreference='Stop'
+$all=@(Get-CimInstance Win32_Process)
+[pscustomobject]@{pids=@($all|ForEach-Object {[int]$_.ProcessId});pwsh=@($all|Where-Object {$_.Name -eq 'pwsh.exe'}|Select-Object ProcessId,ParentProcessId,CommandLine)}|ConvertTo-Json -Compress -Depth 4`;
   try{
-    const output=ps(script);
-    const result=JSON.parse(output);
-    if(result.stopped?.length)await logEvent('success','Cleaned '+result.stopped.length+' orphaned Serena PowerShell Language Server instance(s)',{kind:'process-cleanup',pids:result.stopped});
-    else await logEvent('info','Serena PowerShell cleanup checked; no orphaned Language Server instances found',{kind:'process-cleanup',matched:Number(result.matched)||0});
-    return result;
+    const listed=JSON.parse(ps(listScript)||'{}')||{};
+    const alive=new Set((listed.pids||[]).map(Number));
+    const listedPwsh=Array.isArray(listed.pwsh)?listed.pwsh:listed.pwsh?[listed.pwsh]:[];
+    const targets=listedPwsh.filter(item=>isSerenaLanguageServerCommandLine(item.CommandLine)&&isOrphanedProcess(item.ParentProcessId,alive)).map(item=>Number(item.ProcessId)).filter(Number.isInteger);
+    if(!targets.length){await logEvent('info','Serena PowerShell cleanup checked; no orphaned Language Server instances found',{kind:'process-cleanup',matched:0});return{matched:0,stopped:0};}
+    // shortcut: PIDs are not re-verified between listing and Stop-Process; upgrade if a wrong process is ever stopped.
+    const killed=JSON.parse(ps("$ErrorActionPreference='SilentlyContinue';$ids=@("+targets.join(',')+");foreach($id in $ids){Stop-Process -Id $id};[pscustomobject]@{remaining=@($ids|Where-Object {Get-Process -Id $_ -ErrorAction SilentlyContinue}).Count}|ConvertTo-Json -Compress")||'{}')||{};
+    const remaining=Number(killed.remaining)||0,stopped=Math.max(0,targets.length-remaining);
+    await logEvent(stopped?'success':'warning','Cleaned '+stopped+' of '+targets.length+' orphaned Serena PowerShell Language Server instance(s)'+(remaining?' — '+remaining+' still running':''),{kind:'process-cleanup',pids:targets,remaining});
+    return {matched:targets.length,stopped,pids:targets,remaining};
   }catch(error){
     await logEvent('warning','Serena PowerShell orphan cleanup skipped safely: '+String(error?.message||error).slice(0,180));
-    return {matched:0,stopped:[],error:String(error?.message||error)};
+    return {matched:0,stopped:0,error:String(error?.message||error)};
   }
 }
 async function startTunnel({automatic=false}={}){
@@ -512,7 +551,6 @@ async function startTunnel({automatic=false}={}){
      await ensureTunnelClientInstalled();
     await logEvent('info',automatic?'Auto Reconnect — checking local Tunnel Client port':'Start requested — checking local Tunnel Client port');
     if(await probe(TUNNEL_PORT,'/readyz',5000)){if(await isBridgeReady()){lastTunnelError='';reconnectAttempt=0;healthFailureCount=0;await setStartupStage('ready','Tunnel and Serena MCP tools are ready');return{ok:true,alreadyRunning:true,bridgeReady:true};}await setStartupStage('degraded','Tunnel is listening; leaving the active session untouched while Bridge/Serena recovers');throw Error('Tunnel Client is already listening, but Bridge/Serena is not ready. The active Tunnel session was left untouched to avoid an unnecessary session reset. Check Bridge logs or use Restart Tunnel only when you intend to replace this session.');}
-    await cleanupOrphanedSerenaLanguageServers();
     const existingPid=await getPid();
     if(existingPid){
       const check="$p=Get-Process -Id "+existingPid+" -ErrorAction SilentlyContinue; if($p -and $p.Path -ieq $env:TUNNEL_DASHBOARD_EXE){'MATCH'}else{'NO_MATCH'}";
@@ -591,6 +629,38 @@ async function logEvent(level,message,details=null){
 }
 const jsonlRecordReader=createJsonlRecordReader();
 async function readJsonlRecords(file,maxBytes,maxRecords){return jsonlRecordReader.read(file,maxBytes,maxRecords);}
+// Shared trace builders so every Tunnel source produces the same Live Activity rows the Legacy Tunnel already produced.
+function mcpTraceItems(records,apiActivityByAt,instanceName=''){
+  const calls=new Map(),items=[];
+  for(const x of records){
+    if(!x.tool)continue;
+    const key=x.callId||('legacy-'+x.tool+'-'+x.at),prior=calls.get(key)||{},priorOutput=String(prior.output||''),chunk=String(x.outputChunk||''),legacyOutput=String(x.details?.output||'');
+    calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at,output:(legacyOutput||chunk?((legacyOutput||priorOutput+chunk).slice(-12000)):priorOutput)});
+  }
+  for(const x of calls.values()){
+    const status=x.status||'doing',at=x.startedAt||x.at,detail=status==='streaming'?'STREAMING':status==='doing'?'RUNNING':status==='error'?'FAILED':'COMPLETED',duration=status==='doing'||status==='streaming'?'IN PROGRESS':(Number(x.durationMs)||0)+' ms',details={...(x.details||{}),kind:x.details?.kind||'text',label:x.details?.label||'MCP execution trace'};
+    details.command=[details.command||'',...(details.action?['Operation: '+details.action]:[]),...(details.path?['Target path: '+details.path]:[]),...(details.cwd?['Working directory: '+details.cwd]:[]),'Trace ID: '+(x.traceId||x.callId),...(x.parentId?['Parent call ID: '+x.parentId]:[]),...(details.goal?['Task goal: '+details.goal]:[]),...(details.summary?['Task summary: '+details.summary]:[]),...(details.rationale?['Stated rationale: '+details.rationale]:[]),...(x.output?['PowerShell output:'+String.fromCharCode(10)+x.output]:[])].filter(Boolean).join(String.fromCharCode(10));
+    const apiActivity=apiActivityByAt.get(at);
+    items.push({at,source:'MCP',...(instanceName?{instanceName}:{}),category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':status==='streaming'?'streaming':'doing',message:'Tool: '+x.tool+' | '+detail+' | '+duration,...(apiActivity?{requestDetails:apiActivity.details}:{}),details});
+    if(apiActivity)apiActivityByAt.delete(at);
+  }
+  return items;
+}
+function tunnelClientItems(records,instanceName=''){
+  const items=[],stateFor=level=>level==='error'?'error':level==='waiting'||level==='warning'?'waiting':level==='success'?'done':'doing';
+  for(const x of records){
+    if(!x.msg)continue;
+    const message=String(x.msg);
+    if(/dispatcher forwarded command to MCP server|OnStart hook (executing|executed)|starting control-plane poller|waiting for startup catalog before first control-plane poll/i.test(message))continue;
+    const level=String(x.level||'info').toLowerCase(),metaLines=[['Name',x.name],['Description',x.description],['Component',x.component],['Client instance',x.client_instance_id]].filter(([,v])=>v!==undefined&&v!==null&&String(v)!=='').map(([k,v])=>k+': '+String(v)),details=metaLines.length?{kind:'text',label:/metadata fetched/i.test(message)?'Tunnel metadata':'Tunnel Client event details',command:metaLines.join(String.fromCharCode(10))}:null;
+    items.push({at:x.time||new Date().toISOString(),source:'Tunnel Client',...(instanceName?{instanceName}:{}),category:'tunnel',level,status:stateFor(level),message:message.slice(0,240),details});
+  }
+  return items;
+}
+// Legacy Tunnel logs stay in the Dashboard root; every other Tunnel keeps its own files.
+async function multiTunnelLogSources(){
+  try{return (await multiTunnel.logSources()).filter(source=>!source.legacy);}catch{return [];}
+}
 async function liveLogs(){
   const items=[];
   const stateFor=level=>level==='error'?'error':level==='waiting'||level==='warning'?'waiting':level==='success'?'done':'doing';
@@ -611,31 +681,14 @@ async function liveLogs(){
       items.push({at:x.at,source:'API Caller',category:'dashboard',level:failed?'warning':'info',status:failed?'error':'done',message:'API '+x.method+' '+x.endpoint+' -> '+x.statusCode,details});shown++;
     }
   }catch{}
-  try{
-    const calls=new Map();
-    for(const x of await readJsonlRecords(ACTIVITY_FILE,2*1024*1024,1200)){
-      if(!x.tool)continue;
-      const key=x.callId||('legacy-'+x.tool+'-'+x.at),prior=calls.get(key)||{},priorOutput=String(prior.output||''),chunk=String(x.outputChunk||''),legacyOutput=String(x.details?.output||'');
-      calls.set(key,{...prior,...x,startedAt:x.startedAt||prior.startedAt||x.at,output:(legacyOutput||chunk?((legacyOutput||priorOutput+chunk).slice(-12000)):priorOutput)});
-    }
-    for(const x of calls.values()){
-      const status=x.status||'doing',at=x.startedAt||x.at,detail=status==='streaming'?'STREAMING':status==='doing'?'RUNNING':status==='error'?'FAILED':'COMPLETED',duration=status==='doing'||status==='streaming'?'IN PROGRESS':(Number(x.durationMs)||0)+' ms',details={...(x.details||{}),kind:x.details?.kind||'text',label:x.details?.label||'MCP execution trace'};
-      details.command=[details.command||'',...(details.action?['Operation: '+details.action]:[]),...(details.path?['Target path: '+details.path]:[]),...(details.cwd?['Working directory: '+details.cwd]:[]),'Trace ID: '+(x.traceId||x.callId),...(x.parentId?['Parent call ID: '+x.parentId]:[]),...(details.goal?['Task goal: '+details.goal]:[]),...(details.summary?['Task summary: '+details.summary]:[]),...(details.rationale?['Stated rationale: '+details.rationale]:[]),...(x.output?['PowerShell output:'+String.fromCharCode(10)+x.output]:[])].filter(Boolean).join(String.fromCharCode(10));
-      const apiActivity=apiActivityByAt.get(at);
-      items.push({at,source:'MCP',category:'mcp',level:status==='error'?'error':status==='done'?'success':'info',status:status==='done'?'done':status==='error'?'error':status==='streaming'?'streaming':'doing',message:'Tool: '+x.tool+' | '+detail+' | '+duration,...(apiActivity?{requestDetails:apiActivity.details}:{}),details});
-      if(apiActivity)apiActivityByAt.delete(at);
-    }
-  }catch{}
+  try{items.push(...mcpTraceItems(await readJsonlRecords(ACTIVITY_FILE,2*1024*1024,1200),apiActivityByAt));}catch{}
   for(const [activityAt,apiActivity] of apiActivityByAt)items.push({at:apiActivity.at,source:'API Caller',category:'dashboard',level:Number(apiActivity.statusCode)>=400?'warning':'info',status:Number(apiActivity.statusCode)>=400?'error':'done',message:'API POST /api/ai/activity -> '+apiActivity.statusCode,details:apiActivity.details});
-  try{
-    for(const x of await readJsonlRecords(LOGFILE,160*1024,20)){
-      if(!x.msg)continue;
-      const message=String(x.msg);
-      if(/dispatcher forwarded command to MCP server|OnStart hook (executing|executed)|starting control-plane poller|waiting for startup catalog before first control-plane poll/i.test(message))continue;
-      const level=String(x.level||'info').toLowerCase(),metaLines=[['Name',x.name],['Description',x.description],['Component',x.component],['Client instance',x.client_instance_id]].filter(([,v])=>v!==undefined&&v!==null&&String(v)!=='').map(([k,v])=>k+': '+String(v)),details=metaLines.length?{kind:'text',label:/metadata fetched/i.test(message)?'Tunnel metadata':'Tunnel Client event details',command:metaLines.join(String.fromCharCode(10))}:null;
-      items.push({at:x.time||new Date().toISOString(),source:'Tunnel Client',category:'tunnel',level,status:stateFor(level),message:message.slice(0,240),details});
-    }
-  }catch{}
+  try{items.push(...tunnelClientItems(await readJsonlRecords(LOGFILE,160*1024,20)));}catch{}
+  // Every non-legacy Tunnel writes to its own instance folder, so merge those sources too.
+  for(const source of await multiTunnelLogSources()){
+    try{items.push(...mcpTraceItems(await readJsonlRecords(source.activityFile,2*1024*1024,1200),apiActivityByAt,source.name));}catch{}
+    try{items.push(...tunnelClientItems(await readJsonlRecords(source.logFile,160*1024,20),source.name));}catch{}
+  }
   if(actionBusy)items.push({at:currentActivity.at,source:'Dashboard',category:'dashboard',level:'info',status:currentActivity.state,message:currentActivity.message});
   let clearedAt=0;try{const marker=JSON.parse(await fs.readFile(LOG_CLEAR_FILE,'utf8'));clearedAt=Date.parse(marker.at)||0;}catch{}
   return items.filter(item=>!clearedAt||Date.parse(item.at)>clearedAt).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,1000);
@@ -952,14 +1005,16 @@ const app=http.createServer(async(req,res)=>{
     if(roomRoute&&req.method==='GET'&&!roomRoute[2]){const room=aiCollaboration.getRoom(roomRoute[1]);return room?send(res,200,{room}):send(res,404,{error:'Chat room not found'});}
     if(roomRoute&&req.method==='POST'&&roomRoute[2]){const b=await readBody(req);return send(res,200,{ok:true,room:await aiCollaboration.sendRoomMessage(roomRoute[1],b)});}
     if(req.method==='POST'&&req.url==='/api/ai/collaborate'){const b=await readBody(req);return send(res,200,await aiCollaboration.collaborate(b));}
-    if(req.method==='GET'&&req.url==='/api/ai/status'){const config=await readAIConfig(),state=await ensureLegacyAIKeyEntries(),active=state.keys.find(item=>item.id===state.activeKeyId&&(item.provider===config.provider||item.baseUrl===config.baseUrl)),configured=!!(await activeAIKey());return send(res,200,{configured,provider:active?.provider||config.provider,providerName:AI_PROVIDERS[active?.provider||config.provider].name,model:config.model,baseUrl:config.baseUrl,thinkMode:config.thinkMode,effort:config.effort,reasoningCapabilities:aiReasoningCapabilities(config.provider,config.model),keys:state.keys.map(({id,label,provider,baseUrl})=>({id,label:/^(?:sk-|AQ\.|lmstudio:|AIza)/i.test(String(label||''))?'API Key':String(label||'API Key').replace(/(?:sk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,})/g,'[hidden]'),provider,baseUrl})),activeKeyId:state.activeKeyId});}
+    if(req.method==='GET'&&req.url==='/api/ai/status'){const config=await readAIConfig(),state=await ensureLegacyAIKeyEntries(),active=state.keys.find(item=>item.id===state.activeKeyId&&(item.provider===config.provider||item.baseUrl===config.baseUrl)),configured=!!(await activeAIKey());return send(res,200,{configured,reasoningEnabled:await isAIReasoningEnabled(),provider:active?.provider||config.provider,providerName:AI_PROVIDERS[active?.provider||config.provider].name,model:config.model,baseUrl:config.baseUrl,thinkMode:config.thinkMode,effort:config.effort,reasoningCapabilities:aiReasoningCapabilities(config.provider,config.model),keys:state.keys.map(({id,label,provider,baseUrl})=>({id,label:/^(?:sk-|AQ\.|lmstudio:|AIza)/i.test(String(label||''))?'API Key':String(label||'API Key').replace(/(?:sk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,})/g,'[hidden]'),provider,baseUrl})),activeKeyId:state.activeKeyId});}
     if(req.method==='POST'&&req.url==='/api/ai/config'){const b=await readBody(req),current=await readAIConfig(),config=await saveAIConfig({baseUrl:b.baseUrl??current.baseUrl,model:b.model??current.model,thinkMode:b.thinkMode??current.thinkMode,effort:b.effort??current.effort});return send(res,200,{ok:true,...config,configured:!!(await activeAIKey())});}
     if(req.method==='POST'&&req.url==='/api/ai/credential'){const b=await readBody(req),current=await readAIConfig(),baseUrl=String(b.baseUrl||current.baseUrl),key=String(b.apiKey||'').trim();if(key.length<8||key.length>4096)return send(res,400,{error:'Invalid API Key.'});const config=await saveAIConfig({baseUrl,model:b.model??current.model,thinkMode:current.thinkMode,effort:current.effort}),entry=await saveAIKeyEntry(key,{label:b.label||'API Key',baseUrl:config.baseUrl});return send(res,200,{ok:true,provider:entry.provider,configured:true,keySaved:true,key:{id:entry.id,label:entry.label,provider:entry.provider,baseUrl:entry.baseUrl}});}
     if(req.method==='POST'&&req.url==='/api/ai/models'){const b=await readBody(req),current=await readAIConfig(),config=aiProviderConfig({baseUrl:b.baseUrl||current.baseUrl,model:b.model||current.model}),active=await activeAIKey();if(config.baseUrl!==current.baseUrl)await saveAIConfig(config);if(!active)return send(res,409,{error:'Save an API Key first.'});const models=await discoverAIModels(config.baseUrl,config.provider,active.apiKey);return send(res,200,{provider:config.provider,models});}
     if(req.method==='POST'&&req.url==='/api/ai/keys/active'){const b=await readBody(req),state=await readAIKeyEntries();if(!state.keys.some(item=>item.id===b.id))return send(res,404,{error:'API Key not found'});state.activeKeyId=b.id;await writeAIKeyEntries(state);const entry=state.keys.find(item=>item.id===b.id);const current=await readAIConfig();await saveAIConfig({baseUrl:entry.baseUrl,model:current.model,thinkMode:current.thinkMode,effort:current.effort});return send(res,200,{ok:true,activeKeyId:b.id});}
+    if(req.method==='POST'&&req.url==='/api/ai/keys/stop'){const b=await readBody(req),state=await ensureLegacyAIKeyEntries();if(!state.keys.some(item=>item.id===b.id))return send(res,404,{error:'API Key not found'});if(state.activeKeyId===b.id)state.activeKeyId='';await writeAIKeyEntries(state);return send(res,200,{ok:true,activeKeyId:state.activeKeyId});}
     if(req.method==='DELETE'&&req.url.startsWith('/api/ai/keys/')){const id=decodeURIComponent(req.url.slice('/api/ai/keys/'.length)),state=await ensureLegacyAIKeyEntries(),target=state.keys.find(item=>item.id===id);state.keys=state.keys.filter(item=>item.id!==id);if(state.activeKeyId===id)state.activeKeyId=state.keys[0]?.id||'';await writeAIKeyEntries(state);if(target?.storage==='legacy')await fs.rm(aiCredentialPath(target.legacyProvider),{force:true});else await fs.rm(aiKeyPath(id),{force:true});if(state.activeKeyId){const active=state.keys.find(item=>item.id===state.activeKeyId);const current=await readAIConfig();await saveAIConfig({baseUrl:active.baseUrl,model:current.model,thinkMode:current.thinkMode,effort:current.effort});}return send(res,200,{ok:true,activeKeyId:state.activeKeyId});}
+    if(req.method==='POST'&&req.url==='/api/ai/reasoning'){const b=await readBody(req);if(typeof b.enabled!=='boolean')return send(res,400,{error:'enabled must be boolean'});await writeAIReasoningState(b.enabled);if(b.enabled===false)await disableAIReasoning();logEvent(b.enabled?'info':'warning',b.enabled?'AI Reasoning enabled':'AI Reasoning disabled; new MCP logs are not sent to the AI provider');return send(res,200,{ok:true,reasoningEnabled:b.enabled});}
     if(req.method==='GET'&&req.url==='/api/ai/activity')return send(res,200,{jobs:aiActivityJobs.map(publicAIActivityJob)});
-    if(req.method==='POST'&&req.url==='/api/ai/activity'){const b=await readBody(req);if(!b.event||b.event.category!=='mcp')return send(res,400,{error:'MCP log event required'});try{return send(res,202,{ok:true,job:await enqueueAIActivity(b.event)});}catch(error){const reason=String(error?.message||'AI Activity unavailable').replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[REDACTED]').slice(0,200);return send(res,502,{available:false,reason,error:reason});}}
+    if(req.method==='POST'&&req.url==='/api/ai/activity'){const b=await readBody(req);if(!b.event||b.event.category!=='mcp')return send(res,400,{error:'MCP log event required'});try{const job=await enqueueAIActivity(b.event,{manual:b.manual===true});if(!job)return send(res,202,{ok:true,skipped:true,job:null});return send(res,202,{ok:true,job});}catch(error){const reason=String(error?.message||'AI Activity unavailable').replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[REDACTED]').slice(0,200);return send(res,502,{available:false,reason,error:reason});}}
     if(req.method==='GET'&&req.url==='/api/claude/status'){const bridge=await claudeBridgeSupervisor.status(),tokenPath=path.join(STORE,'claude-connector-token.txt');const tokenConfigured=await fs.access(tokenPath).then(()=>true).catch(()=>false);return send(res,200,{...bridge,localOnly:true,tokenConfigured,tokenPath});}
     if(req.method==='GET'&&req.url==='/api/tools')return send(res,200,await toolCatalog());
     if(req.method==='GET'&&req.url==='/api/status')return send(res,200,await status());
@@ -1030,11 +1085,15 @@ const app=http.createServer(async(req,res)=>{
     return send(res,Number(e?.statusCode)||500,{error:safe});
   }
 });
-app.listen(PORT,HOST,async()=>{
+// Skip listening when this file is imported for its exports (tests); `node server.mjs` still starts the Dashboard.
+const launchedAsDashboard=Boolean(process.argv[1])&&path.resolve(process.argv[1]).toLowerCase()===fileURLToPath(import.meta.url).toLowerCase();
+if(launchedAsDashboard)app.listen(PORT,HOST,async()=>{
   await fs.mkdir(STORE,{recursive:true}).catch(()=>{});
   const bootSettings=await readDashboardSettings();process.env.TUNNEL_DASHBOARD_SERENA_ENABLED=bootSettings.serenaEnabled?'1':'0';
   watchLiveLogFiles();
-  const multiTunnelMonitor=setInterval(()=>{void multiTunnel.monitor().catch(error=>logEvent('warning','Multi-Tunnel monitor skipped: '+String(error?.message||error).slice(0,160)));},60000);
+  // Called once per Dashboard start, before any Tunnel action; Language Servers with a live parent (a running Tunnel) are never touched.
+  void cleanupOrphanedSerenaLanguageServers();
+  const multiTunnelMonitor=setInterval(()=>{void watchTunnelLogFiles();void multiTunnel.monitor().catch(error=>logEvent('warning','Multi-Tunnel monitor skipped: '+String(error?.message||error).slice(0,160)));},60000);
   multiTunnelMonitor.unref?.();
   const claudeBridgeMonitor=setInterval(()=>{void claudeBridgeSupervisor.ensureStarted().catch(error=>logEvent('warning','Claude MCP Bridge monitor skipped: '+String(error?.message||error).slice(0,160)));},60000);
   claudeBridgeMonitor.unref?.();

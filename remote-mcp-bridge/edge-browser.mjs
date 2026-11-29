@@ -188,11 +188,11 @@ export async function registerEdgeBrowserTools(server, dataRoot) {
       return { image: (await page.screenshot({ type: 'png' })).toString('base64'), tabId: idFor(page), mode: 'ghost' };
     });
 
-  register(server, 'browser_tabs', 'Compatibility alias: list pages in the isolated Ghost Browser.', z.object({}), async () => {
+  register(server, 'browser_tabs', 'Deprecated compatibility alias: list pages in the isolated Ghost Browser.', z.object({}), async () => {
     const browser = await ensureContext();
     return browser.pages().filter(page => !page.isClosed()).map(page => ({ id: idFor(page), url: page.url(), mode: 'ghost' }));
   });
-  register(server, 'browser_fill', 'Compatibility alias for browser_type in the isolated Ghost Browser.',
+  register(server, 'browser_fill', 'Deprecated compatibility alias for browser_type in the isolated Ghost Browser.',
     z.object({ selector: z.string().min(1).max(1000), text: z.string().max(10000), tabId: z.number().int().optional(), tab: z.number().int().optional() }),
     async args => {
       await ensureContext();

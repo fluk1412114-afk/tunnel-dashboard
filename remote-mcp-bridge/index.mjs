@@ -464,7 +464,9 @@ if (startupStatusFile && startupId) {
   const upstreams = getUpstreamStatuses();
   const serenaEnabled = process.env.TUNNEL_DASHBOARD_SERENA_ENABLED !== '0';
   const serena = upstreams.find(item => item.name === 'Serena');
-  const toolsCount = serenaEnabled ? upstreams.reduce((sum, item) => sum + (Number(item.tools) || 0), 0) : toolDefinitions.length;
+  // toolDefinitions holds every tool this Bridge registered: native, Skills, Tasks, Ghost Browser and proxied Serena.
+  // Readiness still requires a connected Serena upstream below; the published count must not drop the non-Serena tools.
+  const toolsCount = toolDefinitions.length;
   const ready = serenaEnabled ? Boolean(serena?.connected && Number(serena.tools) > 0 && toolsCount > 0) : toolDefinitions.length > 0;
   const status = { startupId, bridgePid: process.pid, ready, toolsCount, upstreams, serenaEnabled, readyAt: new Date().toISOString(), ...(ready ? {} : { error: serenaEnabled ? (serena?.error || 'Serena returned no MCP tools.') : 'Bridge has no registered MCP tools.' }) };
   const temporary = startupStatusFile + '.tmp-' + process.pid;

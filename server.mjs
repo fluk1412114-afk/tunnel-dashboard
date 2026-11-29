@@ -73,6 +73,7 @@ async function previewLogArchives(retentionDays=30){const cutoff=Date.now()-rete
 async function isSerenaEnabled(){return (await readDashboardSettings()).serenaEnabled;}
 async function readBridgeStatus(){try{const v=JSON.parse(await fs.readFile(BRIDGE_STATUS_FILE,'utf8'));if(!startupId||v.startupId!==startupId||!Number.isInteger(Number(v.bridgePid)))return null;try{process.kill(Number(v.bridgePid),0);}catch{return null;}return v;}catch{return null;}}
 async function bridgeStatusReady(v){if(!(v?.ready===true&&Number(v.toolsCount)>0))return false;if(await isSerenaEnabled())return Array.isArray(v.upstreams)&&v.upstreams.some(x=>x.name==='Serena'&&x.connected===true&&Number(x.tools)>0);return true;}
+function toolCountSuffix(count,upstreams){const total=Number(count)||0;const serena=Number((upstreams||[]).find(item=>item&&item.name==='Serena')?.tools)||0;return ' (Serena '+serena+' + Bridge '+Math.max(0,total-serena)+')';}
 async function isBridgeReady(){return bridgeStatusReady(await readBridgeStatus());}
 async function isTunnelFullyReady(){return await probe(TUNNEL_PORT,'/readyz',5000)&&await isBridgeReady();}
 async function waitForBridgeReady(timeoutMs=90000){const end=Date.now()+timeoutMs;while(Date.now()<end){const v=await readBridgeStatus();if(await bridgeStatusReady(v))return v;if(v?.ready===false&&await isSerenaEnabled())throw Error(v.error||'Bridge started but Serena returned no MCP tools.');if(!(await probe(TUNNEL_PORT)))throw Error('Tunnel Client stopped while waiting for Bridge tools.');await new Promise(r=>setTimeout(r,500));}throw Error('Timed out waiting for Bridge MCP tools after 90 seconds. Check '+LOGFILE);}
@@ -600,7 +601,7 @@ async function startTunnel({automatic=false}={}){
      const bridge=await waitForBridgeReady(90000);
     lastTunnelError='';reconnectAttempt=0;
     const ctxReset=await resetCtxCounterAfterNewTunnelSession();
-    await setStartupStage('ready','Ready: '+bridge.toolsCount+' MCP tools'+(serenaEnabled?' from Serena':''));
+    await setStartupStage('ready','Ready: '+bridge.toolsCount+' MCP tools'+(serenaEnabled?toolCountSuffix(bridge.toolsCount,bridge.upstreams):''));
     await logEvent('success','Tunnel, Bridge and Serena are ready: '+bridge.toolsCount+' MCP tools',{kind:'mcp-readiness',tools:bridge.toolsCount,bridgePid:bridge.bridgePid,upstreams:bridge.upstreams});
     return{ok:true,pid:p.pid,logFile:LOGFILE,ctxReset:true,ctxStartedAt:ctxReset.startedAt,bridgeReady:true,toolsCount:bridge.toolsCount};
   }catch(error){
@@ -1125,7 +1126,7 @@ if(launchedAsDashboard)app.listen(PORT,HOST,async()=>{
       reconnectAttempt=0;
       healthFailureCount=0;
       lastTunnelError='';
-      await setStartupStage('ready','Ready: '+bridge.toolsCount+' MCP tools from Serena');
+      await setStartupStage('ready','Ready: '+bridge.toolsCount+' MCP tools'+toolCountSuffix(bridge.toolsCount,bridge.upstreams));
       await logEvent('success','Existing Tunnel session recovered without restarting Tunnel Client: '+bridge.toolsCount+' MCP tools',{kind:'mcp-readiness',tools:bridge.toolsCount,bridgePid:bridge.bridgePid,upstreams:bridge.upstreams});
     }catch(error){
       await setStartupStage('degraded','Tunnel is connected, but Bridge/Serena is still unavailable: '+String(error?.message||error));

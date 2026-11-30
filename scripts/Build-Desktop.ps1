@@ -1,3 +1,8 @@
+param(
+    # Optional bundle targets for `tauri build` (e.g. 'nsis'). Empty uses tauri.conf.json.
+    [string[]]$Bundles = @()
+)
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -116,7 +121,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Desktop icon generation failed with exit code $LASTEXITCODE." }
     & $npm run build
     if ($LASTEXITCODE -ne 0) { throw "Desktop frontend build failed with exit code $LASTEXITCODE." }
-    & $npm run tauri -- build
+    $tauriBuildArgs = @('run','tauri','--','build')
+    if ($Bundles.Count -gt 0) {
+        $tauriBuildArgs += @('--bundles', ($Bundles -join ','))
+    }
+    & $npm @tauriBuildArgs
     if ($LASTEXITCODE -ne 0) { throw "Tauri installer build failed with exit code $LASTEXITCODE." }
 } finally {
     Pop-Location

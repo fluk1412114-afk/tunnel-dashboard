@@ -134,10 +134,11 @@ try {
     if (Test-Path $zipPath) { throw "Refusing to overwrite existing package: $zipPath" }
     if (Test-Path $partialZip) { Remove-Item -LiteralPath $partialZip -Force }
 
-    $tar = Get-Command tar.exe -ErrorAction SilentlyContinue
-    if (-not $tar) { throw 'Windows tar.exe is required to create the portable ZIP package.' }
+    $systemTar = Join-Path $env:SystemRoot 'System32/tar.exe'
+    $tarPath = if (Test-Path $systemTar) { $systemTar } else { (Get-Command tar.exe -ErrorAction SilentlyContinue).Source }
+    if (-not $tarPath) { throw 'Windows tar.exe is required to create the portable ZIP package.' }
     Write-Host 'Creating ZIP archive (single pass)...'
-    & $tar.Source -a -c -f $partialZip -C $PackageDir .
+    & $tarPath -a -c -f $partialZip -C $PackageDir .
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $partialZip)) { throw "ZIP creation failed with exit code $LASTEXITCODE" }
 
     Write-Host 'Verifying ZIP integrity and checking for secrets...'

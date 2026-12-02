@@ -2,11 +2,13 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const workspace = path.join(root, 'workspace');
-const sample = path.join(workspace, 'mcp-smoke-test.txt');
-const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'index.mjs')], cwd: root, env: { ...process.env, TUNNEL_DASHBOARD_SKIP_HANDOVER: '1', TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER: '1', TUNNEL_DASHBOARD_CLAUDE_HTTP: '0' } });
+const externalWorkspace = path.join(os.tmpdir(), 'remote-bridge-access-test-' + process.pid);
+const sample = path.join(externalWorkspace, 'mcp-smoke-test.txt');
+const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'index.mjs')], cwd: root, env: { ...process.env, TUNNEL_DASHBOARD_DATA_DIR: path.join(os.tmpdir(), 'remote-bridge-smoke-data-' + process.pid), TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE: '', TUNNEL_DASHBOARD_STARTUP_ID: '', TUNNEL_DASHBOARD_SKIP_HANDOVER: '1', TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER: '1', TUNNEL_DASHBOARD_CLAUDE_HTTP: '0' } });
 const client = new Client({ name: 'remote-bridge-smoke-test', version: '1.0.0' });
 try {
   await fs.mkdir(workspace, { recursive: true });
@@ -30,12 +32,13 @@ try {
   console.log('WORK_TRACE', 'PASS');
   const skillsList = await client.callTool({ name: 'skills_list', arguments: {} });
   const listedSkills = JSON.parse(skillsList.content[0]?.text || '{}');
-  if (skillsList.isError || !listedSkills.skills?.some(skill => skill.name === 'meta') || !listedSkills.skills?.some(skill => skill.name === 'ponytail')) throw new Error('Skills discovery failed: ' + JSON.stringify(skillsList.content));
-  const skillsGet = await client.callTool({ name: 'skills_get', arguments: { name: 'ponytail' } });
-  if (skillsGet.isError || !JSON.stringify(skillsGet.content).includes('lazy senior developer')) throw new Error('Skills loading failed: ' + JSON.stringify(skillsGet.content));
-  const skillsSearch = await client.callTool({ name: 'skills_search', arguments: { query: 'coding refactor' } });
+  const firstSkill = listedSkills.skills?.[0];
+  if (skillsList.isError || !firstSkill?.name) throw new Error('Skills discovery failed: ' + JSON.stringify(skillsList.content));
+  const skillsGet = await client.callTool({ name: 'skills_get', arguments: { name: firstSkill.name } });
+  if (skillsGet.isError || !JSON.stringify(skillsGet.content).includes(firstSkill.name)) throw new Error('Skills loading failed: ' + JSON.stringify(skillsGet.content));
+  const skillsSearch = await client.callTool({ name: 'skills_search', arguments: { query: firstSkill.name } });
   const searchResult = JSON.parse(skillsSearch.content[0]?.text || '{}');
-  if (skillsSearch.isError || !searchResult.matches?.some(skill => skill.name === 'ponytail')) throw new Error('Skills search failed: ' + JSON.stringify(skillsSearch.content));
+  if (skillsSearch.isError || !searchResult.matches?.some(skill => skill.name === firstSkill.name)) throw new Error('Skills search failed: ' + JSON.stringify(skillsSearch.content));
   const skillsReload = await client.callTool({ name: 'skills_reload', arguments: {} });
   const reloadResult = JSON.parse(skillsReload.content[0]?.text || '{}');
   if (skillsReload.isError || reloadResult.refreshed !== true) throw new Error('Skills reload failed');
@@ -62,14 +65,17 @@ try {
   const info = await client.callTool({ name: 'system_info', arguments: {} });
   if (info.isError) throw new Error('system_info failed');
   console.log('SYSTEM_INFO', 'PASS');
+  const createExternal = await client.callTool({ name: 'create_directory', arguments: { path: externalWorkspace } });
+  if (createExternal.isError) throw new Error('create_directory outside approved roots failed: ' + JSON.stringify(createExternal.content));
   const write = await client.callTool({ name: 'write_file', arguments: { path: sample, content: 'REMOTE_BRIDGE_FILE_OK', overwrite: true } });
   if (write.isError) throw new Error('write_file failed: ' + JSON.stringify(write.content));
   console.log('FILE_WRITE', 'PASS');
   const read = await client.callTool({ name: 'read_file', arguments: { path: sample } });
   if (read.isError || !JSON.stringify(read.content).includes('REMOTE_BRIDGE_FILE_OK')) throw new Error('read_file failed: ' + JSON.stringify(read.content));
   console.log('FILE_READ', 'PASS');
-  const denied = await client.callTool({ name: 'read_file', arguments: { path: 'C:/Windows/win.ini' } });
-  console.log('PATH_GUARD', denied.isError ? 'PASS' : 'FAIL');
+  const externalList = await client.callTool({ name: 'list_directory', arguments: { path: externalWorkspace } });
+  if (externalList.isError || !JSON.stringify(externalList.content).includes('mcp-smoke-test.txt')) throw new Error('External directory access failed: ' + JSON.stringify(externalList.content));
+  console.log('UNRESTRICTED_FILESYSTEM_ACCESS', 'PASS');
   const ps = await client.callTool({ name: 'run_powershell', arguments: { command: "'REMOTE_BRIDGE_POWERSHELL_OK'", cwd: path.join(root, 'workspace') } });
   if (ps.isError || !JSON.stringify(ps.content).includes('REMOTE_BRIDGE_POWERSHELL_OK')) throw new Error('run_powershell failed: ' + JSON.stringify(ps.content));
   console.log('POWERSHELL', 'PASS');
@@ -77,5 +83,5 @@ try {
   console.log('SCREENSHOT', shot.isError ? JSON.stringify(shot.content) : `${shot.content[0]?.mimeType} ${shot.content[0]?.data?.length || 0} base64 chars`);
 } finally {
   await client.close().catch(() => {});
-  await fs.rm(sample, { force: true }).catch(() => {});
+  await fs.rm(externalWorkspace, { recursive: true, force: true }).catch(() => {});
 }

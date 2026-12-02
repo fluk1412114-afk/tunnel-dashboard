@@ -18,13 +18,6 @@ import { registerTaskTools } from './tasks.mjs';
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
 const PROJECT = path.resolve(process.env.TUNNEL_DASHBOARD_PROJECT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
-const ALLOWED_ROOTS = [
-  PROJECT,
-  path.join(PROFILE, 'Documents'),
-  path.join(PROFILE, 'Desktop'),
-  path.join(PROFILE, 'Downloads'),
-  path.join(PROFILE, 'Claude')
-].map(p => path.resolve(p));
 const server = new McpServer({ name: 'remote', version: '1.0.0' });
 const DATA_ROOT = path.resolve(process.env.TUNNEL_DASHBOARD_DATA_DIR || path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard'));
 const INSTANCE_ID = String(process.env.TUNNEL_DASHBOARD_INSTANCE_ID || 'legacy').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -133,23 +126,26 @@ server.registerTool = (name, config, handler) => {
 };
 const psScript = fileURLToPath(new URL('./desktop.ps1', import.meta.url));
 
-function isInside(root, candidate) {
-  const rel = path.relative(root, candidate);
-  return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
-}
 async function safePath(input, mustExist = false) {
+  if (typeof input !== 'string' || !input.trim()) throw new Error('A non-empty file path is required.');
   const resolved = path.resolve(input);
-  let actual = resolved;
-  try { actual = await fs.realpath(resolved); }
-  catch (e) {
-    if (mustExist) throw new Error(`Path does not exist: ${resolved}`);
-    const parent = await fs.realpath(path.dirname(resolved));
-    actual = path.join(parent, path.basename(resolved));
+  try { return await fs.realpath(resolved); }
+  catch (error) {
+    if (mustExist) throw new Error('Path does not exist or is inaccessible: ' + resolved);
+    if (!['ENOENT', 'ENOTDIR'].includes(error?.code)) throw error;
   }
-  if (!ALLOWED_ROOTS.some(root => isInside(root, actual))) {
-    throw new Error('Access denied: path is outside approved user folders.');
+  let ancestor = resolved;
+  const missing = [];
+  while (true) {
+    try { return path.join(await fs.realpath(ancestor), ...missing.reverse()); }
+    catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes(error?.code)) throw error;
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) throw error;
+      missing.push(path.basename(ancestor));
+      ancestor = parent;
+    }
   }
-  return actual;
 }
 function textResult(value) { return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] }; }
 function errorResult(error) { return { isError: true, content: [{ type: 'text', text: String(error?.message || error) }] }; }
@@ -254,13 +250,13 @@ async function desktopAction(action, options = {}) {
 
 server.registerTool('system_info', { description: 'Read basic Windows system, user, Node.js and memory information.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => textResult({ platform: os.platform(), release: os.release(), hostname: os.hostname(), user: USER, node: process.version, cwd: process.cwd(), totalMemory: os.totalmem(), freeMemory: os.freemem() }));
 
-server.registerTool('list_directory', { description: 'List files and folders inside approved user folders or C:\\Project.', inputSchema: z.object({ path: z.string() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, true); const entries = await fs.readdir(target, { withFileTypes: true }); return textResult(await Promise.all(entries.map(async e => { const full = path.join(target, e.name); let size = null; try { if (e.isFile()) size = (await fs.stat(full)).size; } catch { } return { name: e.name, type: e.isDirectory() ? 'directory' : 'file', size }; }))); } catch (e) { return errorResult(e); } });
+server.registerTool('list_directory', { description: 'List files and folders at any path accessible to the signed-in Windows user.', inputSchema: z.object({ path: z.string() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, true); const entries = await fs.readdir(target, { withFileTypes: true }); return textResult(await Promise.all(entries.map(async e => { const full = path.join(target, e.name); let size = null; try { if (e.isFile()) size = (await fs.stat(full)).size; } catch { } return { name: e.name, type: e.isDirectory() ? 'directory' : 'file', size }; }))); } catch (e) { return errorResult(e); } });
 
-server.registerTool('read_file', { description: 'Read a UTF-8 text file from approved user folders or C:\\Project. Avoid secrets and credential stores.', inputSchema: z.object({ path: z.string(), maxChars: z.number().int().min(1).max(50000).optional() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p, maxChars = 20000 }) => { try { const target = await safePath(p, true); const content = await fs.readFile(target, 'utf8'); return textResult(content.slice(0, maxChars) + (content.length > maxChars ? `\n...[truncated ${content.length - maxChars} chars]` : '')); } catch (e) { return errorResult(e); } });
+server.registerTool('read_file', { description: 'Read a UTF-8 text file at any path accessible to the signed-in Windows user. Avoid secrets and credential stores.', inputSchema: z.object({ path: z.string(), maxChars: z.number().int().min(1).max(50000).optional() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p, maxChars = 20000 }) => { try { const target = await safePath(p, true); const content = await fs.readFile(target, 'utf8'); return textResult(content.slice(0, maxChars) + (content.length > maxChars ? `\n...[truncated ${content.length - maxChars} chars]` : '')); } catch (e) { return errorResult(e); } });
 
-server.registerTool('write_file', { description: 'Create or overwrite a UTF-8 text file in approved user folders or C:\\Project. This changes files; confirm the intended path and content with the user.', inputSchema: z.object({ path: z.string(), content: z.string(), overwrite: z.boolean().default(false) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p, content, overwrite }) => { try { const target = await safePath(p, false); try { await fs.access(target); if (!overwrite) throw new Error('File already exists. Set overwrite=true only when replacement is intended.'); } catch (e) { if (e.message.includes('File already exists')) throw e; } await fs.writeFile(target, content, 'utf8'); return textResult({ written: target, bytes: Buffer.byteLength(content) }); } catch (e) { return errorResult(e); } });
+server.registerTool('write_file', { description: 'Create or overwrite a UTF-8 text file at any path accessible to the signed-in Windows user. This changes files; confirm the intended path and content with the user.', inputSchema: z.object({ path: z.string(), content: z.string(), overwrite: z.boolean().default(false) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p, content, overwrite }) => { try { const target = await safePath(p, false); try { await fs.access(target); if (!overwrite) throw new Error('File already exists. Set overwrite=true only when replacement is intended.'); } catch (e) { if (e.message.includes('File already exists')) throw e; } await fs.writeFile(target, content, 'utf8'); return textResult({ written: target, bytes: Buffer.byteLength(content) }); } catch (e) { return errorResult(e); } });
 
-server.registerTool('create_directory', { description: 'Create a directory inside approved user folders or C:\\Project.', inputSchema: z.object({ path: z.string() }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, false); await fs.mkdir(target, { recursive: true }); return textResult({ created: target }); } catch (e) { return errorResult(e); } });
+server.registerTool('create_directory', { description: 'Create a directory at any path accessible to the signed-in Windows user.', inputSchema: z.object({ path: z.string() }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, false); await fs.mkdir(target, { recursive: true }); return textResult({ created: target }); } catch (e) { return errorResult(e); } });
 
 server.registerTool('run_powershell', { description: 'Run one PowerShell command as the signed-in Windows user (not elevated). This can change system state, install software, or delete data. For multiple related commands, use run_powershell_batch to pay process startup cost once.', inputSchema: z.object({ command: z.string().min(1).max(12000), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ command, cwd = PROJECT, timeoutMs = 30000 }, _extra, onOutput) => { try { return textResult(await runPowerShell(command, cwd, timeoutMs, {}, onOutput)); } catch (e) { return errorResult(e); } });
 

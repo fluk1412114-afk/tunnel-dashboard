@@ -76,7 +76,7 @@ Discovery is lazy and lightweight: only direct child Skill folders are scanned, 
 - `desktop_screenshot` (read-only by default)
 - `work_trace`
 
-Filesystem tools are restricted to the project and approved user folders. PowerShell runs as the signed-in user, not elevated. Review commands before execution.
+Filesystem tools can access any drive, folder, and file that the signed-in Windows user account is permitted to access. Windows ACLs still apply; the Bridge does not elevate privileges. This broad access includes sensitive files and credential stores, so review paths and write operations carefully. PowerShell runs as the signed-in user, not elevated. Review commands before execution.
 
 ## Serena upstream
 

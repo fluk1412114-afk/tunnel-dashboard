@@ -14,6 +14,7 @@ import { registerUpstreamTools, closeUpstreams, getUpstreamStatuses } from './up
 import { startClaudeHttpGateway } from './claude-http.mjs';
 import { registerSkillsTools } from './skills.mjs';
 import { registerTaskTools } from './tasks.mjs';
+import { registerComputerTools } from './computer-tools.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -124,7 +125,6 @@ server.registerTool = (name, config, handler) => {
   toolDefinitions.push([name, config, wrappedHandler]);
   return registerTool(name, config, wrappedHandler);
 };
-const psScript = fileURLToPath(new URL('./desktop.ps1', import.meta.url));
 
 async function safePath(input, mustExist = false) {
   if (typeof input !== 'string' || !input.trim()) throw new Error('A non-empty file path is required.');
@@ -221,31 +221,97 @@ async function runPowerShell(command, cwd = PROJECT, timeoutMs = 30000, extraEnv
     child.on('close', code => { clearTimeout(timer); activePowerShell.delete(guardKey); if (!timedOut) resolve({ exitCode: code, stdout, stderr }); });
   });
 }
-async function desktopAction(action, options = {}) {
-  const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'RemoteSigned', '-File', psScript, '-Action', action];
-  if (options.x !== undefined) args.push('-X', String(options.x));
-  if (options.y !== undefined) args.push('-Y', String(options.y));
-  if (options.delta !== undefined) args.push('-Delta', String(options.delta));
-  if (options.button) args.push('-Button', options.button);
-  if (options.outputPath) args.push('-OutputPath', options.outputPath);
-  const guardKey = JSON.stringify(['desktop', action, options]);
-  const verdict = evaluatePowerShellGuard(guardKey);
-  if (!verdict.ok) throw powerShellGuardError(verdict);
-  return await new Promise((resolve, reject) => {
-    const child = spawn('powershell.exe', args, { windowsHide: true, env: { ...process.env, REMOTE_BRIDGE_TEXT: options.text || '', REMOTE_BRIDGE_KEY: options.key || '' } });
-    const spawnedAt = Date.now();
-    activePowerShell.set(guardKey, child.pid || 0);
-    let stdout = '', stderr = '';
-    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
-    child.stdout.on('data', d => stdout += d); child.stderr.on('data', d => stderr += d);
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      void stopSpawnedProcessTree(child.pid, spawnedAt).then(tree => { activePowerShell.delete(guardKey); reject(new Error('Desktop action timed out' + describeTreeStop(tree))); });
-    }, 15000);
-    child.on('error', e => { clearTimeout(timer); activePowerShell.delete(guardKey); reject(e); });
-    child.on('close', code => { clearTimeout(timer); activePowerShell.delete(guardKey); if (timedOut) return; if (code) reject(new Error(stderr || stdout || 'PowerShell exit ' + code)); else resolve(stdout.trim()); });
+const desktopWorkerScript = fileURLToPath(new URL('./desktop-worker.ps1', import.meta.url));
+let desktopWorker = null;
+let desktopWorkerSequence = 0;
+let desktopActionQueue = Promise.resolve();
+const activeDesktopActions = new Set();
+function startDesktopWorker() {
+  if (desktopWorker && !desktopWorker.closed && desktopWorker.child.exitCode === null) return desktopWorker;
+  const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'RemoteSigned', '-File', desktopWorkerScript], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const worker = { child, buffer: '', pending: null, stderr: '', closed: false, spawnedAt: Date.now() };
+  desktopWorker = worker;
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', chunk => {
+    worker.buffer += chunk;
+    if (worker.buffer.length > 1024 * 1024) {
+      worker.pending?.reject(new Error('Desktop worker returned an oversized response.'));
+      worker.pending = null;
+      void stopDesktopWorker(worker);
+      return;
+    }
+    const lines = worker.buffer.split(/\r?\n/);
+    worker.buffer = lines.pop() || '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let response;
+      try { response = JSON.parse(line); }
+      catch { worker.stderr = (worker.stderr + line).slice(-12000); continue; }
+      const pending = worker.pending;
+      if (!pending || response.id !== pending.id) continue;
+      worker.pending = null;
+      clearTimeout(pending.timer);
+      if (response.ok) pending.resolve(String(response.output || ''));
+      else pending.reject(new Error(String(response.error || 'Desktop action failed.')));
+    }
   });
+  child.stderr.on('data', chunk => { worker.stderr = (worker.stderr + chunk).slice(-12000); });
+  child.on('error', error => {
+    worker.closed = true;
+    if (desktopWorker === worker) desktopWorker = null;
+    const pending = worker.pending;
+    worker.pending = null;
+    if (pending) { clearTimeout(pending.timer); pending.reject(error); }
+  });
+  child.on('close', code => {
+    worker.closed = true;
+    if (desktopWorker === worker) desktopWorker = null;
+    const pending = worker.pending;
+    worker.pending = null;
+    if (pending) { clearTimeout(pending.timer); pending.reject(new Error('Desktop worker exited (' + code + '). ' + worker.stderr)); }
+  });
+  return worker;
+}
+async function stopDesktopWorker(worker = desktopWorker) {
+  if (!worker || worker.closed) return;
+  worker.closed = true;
+  if (desktopWorker === worker) desktopWorker = null;
+  const pending = worker.pending;
+  worker.pending = null;
+  if (pending) { clearTimeout(pending.timer); pending.reject(new Error('Desktop worker stopped.')); }
+  const pid = worker.child.pid;
+  if (pid && worker.child.exitCode === null) await stopSpawnedProcessTree(pid, worker.spawnedAt);
+}
+async function runDesktopAction(action, options) {
+  const worker = startDesktopWorker();
+  if (worker.closed || worker.child.exitCode !== null) throw new Error('Desktop worker is not running.');
+  const id = String(++desktopWorkerSequence);
+  return await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (worker.pending?.id !== id) return;
+      worker.pending = null;
+      void stopDesktopWorker(worker).finally(() => reject(new Error('Desktop action timed out after 15000 ms; the worker was stopped and will restart on the next request.')));
+    }, 15000);
+    worker.pending = { id, resolve, reject, timer };
+    worker.child.stdin.write(JSON.stringify({ id, action, options }) + '\n', 'utf8', error => {
+      if (!error || worker.pending?.id !== id) return;
+      worker.pending = null;
+      clearTimeout(timer);
+      reject(error);
+      void stopDesktopWorker(worker);
+    });
+  });
+}
+async function desktopAction(action, options = {}) {
+  const guardKey = JSON.stringify([action, options]);
+  if (activeDesktopActions.has(guardKey)) throw new Error('An identical desktop action is already queued or running.');
+  activeDesktopActions.add(guardKey);
+  // Serialize requests because the persistent STA worker has one command/response channel.
+  const operation = desktopActionQueue.then(() => runDesktopAction(action, options), () => runDesktopAction(action, options));
+  desktopActionQueue = operation.catch(() => {});
+  try { return await operation; }
+  finally { activeDesktopActions.delete(guardKey); }
 }
 
 server.registerTool('system_info', { description: 'Read basic Windows system, user, Node.js and memory information.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => textResult({ platform: os.platform(), release: os.release(), hostname: os.hostname(), user: USER, node: process.version, cwd: process.cwd(), totalMemory: os.totalmem(), freeMemory: os.freemem() }));
@@ -264,7 +330,7 @@ server.registerTool('run_powershell_batch', { description: 'Run up to 20 related
 
 server.registerTool('desktop_screenshot', { description: 'Capture the full Windows virtual desktop as a PNG image.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const file = path.join(os.tmpdir(), `remote-bridge-${process.pid}-${Date.now()}.png`); try { await desktopAction('Screenshot', { outputPath: file }); const data = await fs.readFile(file); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { await fs.rm(file, { force: true }).catch(() => { }); } });
 
-if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL === '1') {
+if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0') {
 server.registerTool('desktop_click', { description: 'Click a point on the Windows desktop. Coordinates are physical screen pixels.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), button: z.enum(['left', 'right', 'middle']).default('left') }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, button }) => { try { return textResult(await desktopAction('Click', { x, y, button })); } catch (e) { return errorResult(e); } });
 
 server.registerTool('desktop_scroll', { description: 'Scroll the Windows desktop at a screen coordinate. Positive delta scrolls up; negative delta scrolls down.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), delta: z.number().int().min(-20).max(20) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, delta }) => { try { return textResult(await desktopAction('Scroll', { x, y, delta })); } catch (e) { return errorResult(e); } });
@@ -273,6 +339,8 @@ server.registerTool('desktop_type_text', { description: 'Paste text into the cur
 
 server.registerTool('desktop_keypress', { description: 'Send a Windows SendKeys sequence to the focused application, e.g. {ENTER}, ^l, or %({TAB}).', inputSchema: z.object({ keys: z.string().min(1).max(100) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ keys }) => { try { return textResult(await desktopAction('KeyPress', { key: keys })); } catch (e) { return errorResult(e); } });
 }
+
+registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0' });
 
 const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}${INSTANCE_ID === 'legacy' ? '' : '-'+INSTANCE_ID}`;
 let handoverServer = null;
@@ -296,6 +364,8 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
       return false;
     }
     process.stderr.write('[remote] Bridge shutdown: ' + reason + '; remaining tool calls=' + activeToolCalls + '\n');
+    try { await stopDesktopWorker(); }
+    catch (error) { process.stderr.write('[remote] Desktop worker shutdown warning: ' + error.message + '\\n'); }
     try { await claudeHttpShutdown(); }
     catch (error) { process.stderr.write('[remote] Claude HTTP shutdown warning: ' + error.message + '\\n'); }
     try { await browserShutdown(); }

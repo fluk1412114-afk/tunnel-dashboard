@@ -9,7 +9,8 @@ import {spawn,execFileSync} from 'node:child_process';
 import {createTunnelManager} from './multi-tunnel.mjs';
 import {createClaudeBridgeSupervisor} from './claude-bridge-supervisor.mjs';
 import {createAICollaboration} from './ai-collaboration.mjs';
-import {appendRotatingJsonl} from './remote-mcp-bridge/activity-log.mjs';
+import { appendRotatingJsonl } from './remote-mcp-bridge/activity-log.mjs';
+import { createGoogleDriveAuth, openExternalUrl } from './remote-mcp-bridge/google-drive-auth.mjs';
 import {createJsonlRecordReader} from './incremental-jsonl.mjs';
 
 const ROOT=path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +53,7 @@ const DASHBOARD_SETTINGS_FILE=path.join(STORE,'dashboard-settings.json');
 const TRAY_ENABLED_FILE=path.join(STORE,'tray-enabled.txt');
 const multiTunnel=createTunnelManager({store:STORE,localStore:LOCAL_STORE,legacyProfile:PROFILE,legacyCredential:CREDENTIAL,tunnelExe:EXE,bridgeCommand:BRIDGE_COMMAND,project:getSerenaProject,serenaExe:SERENA_EXE,legacyStartupId:()=>startupId});
 const claudeBridgeSupervisor=createClaudeBridgeSupervisor({entry:BRIDGE_ENTRY,root:ROOT,dataRoot:STORE,serenaExe:SERENA_EXE,serenaEnabled:isSerenaEnabled,project:getSerenaProject,logFile:path.join(STORE,'logs','claude-mcp-bridge.log'),isTunnelReady:async()=>{if(await probe(TUNNEL_PORT))return true;try{return (await multiTunnel.list()).some(item=>item.running);}catch{return false;}}});
+const googleDriveAuth=createGoogleDriveAuth({openBrowser:openExternalUrl});
 let serenaInstallState='idle',serenaInstallStage='idle',serenaInstallMessage='',serenaInstallPromise=null;
 let uvInstallState='idle',uvInstallMessage='',uvInstallPromise=null;
 
@@ -1016,6 +1018,11 @@ const app=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&req.url==='/api/ai/reasoning'){const b=await readBody(req);if(typeof b.enabled!=='boolean')return send(res,400,{error:'enabled must be boolean'});await writeAIReasoningState(b.enabled);if(b.enabled===false)await disableAIReasoning();logEvent(b.enabled?'info':'warning',b.enabled?'AI Reasoning enabled':'AI Reasoning disabled; new MCP logs are not sent to the AI provider');return send(res,200,{ok:true,reasoningEnabled:b.enabled});}
     if(req.method==='GET'&&req.url==='/api/ai/activity')return send(res,200,{jobs:aiActivityJobs.map(publicAIActivityJob)});
     if(req.method==='POST'&&req.url==='/api/ai/activity'){const b=await readBody(req);if(!b.event||b.event.category!=='mcp')return send(res,400,{error:'MCP log event required'});try{const job=await enqueueAIActivity(b.event,{manual:b.manual===true});if(!job)return send(res,202,{ok:true,skipped:true,job:null});return send(res,202,{ok:true,job});}catch(error){const reason=String(error?.message||'AI Activity unavailable').replace(/(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+\S+)/gi,'[REDACTED]').slice(0,200);return send(res,502,{available:false,reason,error:reason});}}
+    if(req.method==='GET'&&req.url==='/api/connectors/google-drive/status')return send(res,200,await googleDriveAuth.getStatus());
+    if(req.method==='GET'&&req.url==='/api/connectors/google-drive/config')return send(res,200,await googleDriveAuth.getConfig());
+    if(req.method==='POST'&&req.url==='/api/connectors/google-drive/config'){try{const b=await readBody(req);return send(res,200,{ok:true,...await googleDriveAuth.setClientConfig(b)});}catch(error){return send(res,400,{error:String(error?.message||error)});}}
+    if(req.method==='POST'&&(req.url==='/api/connectors/google-drive/connect'||req.url==='/api/connectors/google-drive/reconnect')){try{const started=await googleDriveAuth.beginConnect({openBrowser:true});logEvent('info','Google Drive authorization started');const status=await googleDriveAuth.getStatus();return send(res,200,{ok:true,...status,authUrl:started.authUrl,redirectUri:started.redirectUri});}catch(error){return send(res,409,{error:String(error?.message||error)});}}
+    if(req.method==='POST'&&req.url==='/api/connectors/google-drive/disconnect'){try{const b=await readBody(req).catch(()=>({}));const status=await googleDriveAuth.disconnect({revoke:b.revoke!==false});logEvent('info','Google Drive disconnected');return send(res,200,{ok:true,...status});}catch(error){return send(res,500,{error:String(error?.message||error)});}}
     if(req.method==='GET'&&req.url==='/api/claude/status'){const bridge=await claudeBridgeSupervisor.status(),tokenPath=path.join(STORE,'claude-connector-token.txt');const tokenConfigured=await fs.access(tokenPath).then(()=>true).catch(()=>false);return send(res,200,{...bridge,localOnly:true,tokenConfigured,tokenPath});}
     if(req.method==='GET'&&req.url==='/api/tools')return send(res,200,await toolCatalog());
     if(req.method==='GET'&&req.url==='/api/status')return send(res,200,await status());

@@ -724,6 +724,24 @@ body[data-theme="light"] #logCollapse[aria-pressed="true"]{border-color:#188038!
    <div class="usage-stat"><div class="usage-label">Connected upstreams</div><div class="usage-number" id="toolUpstreamCount">—</div></div>
   </div>
   <div class="help" id="toolCenterUpdated" role="status" aria-live="polite">กำลังตรวจสอบ Tool Registry…</div>
+  <section class="ai-setting-panel" id="googleDriveConnector" aria-labelledby="googleDriveHeading" style="margin-top:16px">
+   <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <div><h3 id="googleDriveHeading" style="margin:0;font-size:15px">Google Drive Connector</h3><div class="help">เชื่อมต่อบัญชี Google Drive ให้ AI เรียกใช้ผ่าน MCP Tools</div></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+     <span class="usage-tool-count" id="googleDriveState">—</span>
+     <button class="btn-secondary" id="googleDriveConnect" type="button">Connect</button>
+     <button class="btn-secondary" id="googleDriveDisconnect" type="button">Disconnect</button>
+     <button class="btn-secondary" id="googleDriveReconnect" type="button">Reconnect</button>
+    </div>
+   </div>
+   <div class="help" id="googleDriveAccount" role="status" aria-live="polite" style="margin-top:8px">กำลังตรวจสอบสถานะ…</div>
+   <div class="help" id="googleDriveToken" style="margin-top:4px"></div>
+   <div class="help" id="googleDriveError" role="alert" style="margin-top:4px;color:#d97706;overflow-wrap:anywhere"></div>
+   <details id="googleDriveConfigDetails" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600">Google OAuth Client (Client ID / Client Secret)</summary>
+    <div class="field-row" style="margin-top:8px"><input id="googleDriveClientId" type="text" autocomplete="off" spellcheck="false" placeholder="xxxxx.apps.googleusercontent.com"><input id="googleDriveClientSecret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Client Secret (GOCSPX-...)"><button class="btn-primary" id="googleDriveSaveConfig" type="button">บันทึก</button></div>
+    <div class="help" id="googleDriveRedirectHelp">Redirect URI สำหรับ Google Cloud OAuth Client: http://127.0.0.1:38474/oauth/google/callback · Client Secret ถูกเข้ารหัสด้วย Windows DPAPI</div>
+   </details>
+  </section>
   <div id="toolCenterGroups" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px;margin-top:14px">
    <div class="usage-empty">กำลังโหลดเครื่องมือ…</div>
   </div>
@@ -752,10 +770,32 @@ $('#addTunnel').onclick=async()=>{const button=$('#addTunnel'),name=$('#newTunne
 
 let processesLoading=false;
 function processGroup(item){const s=((item.name||'')+' '+(item.path||'')).toLowerCase();if(/msedge|chrome|firefox/.test(s))return 'เบราว์เซอร์';if(/python|serena|uv\.exe/.test(s))return 'Serena / Python';if(/node|mcp|tunnel/.test(s))return 'Tunnel / MCP';if(/powershell|pwsh/.test(s))return 'เครื่องมือระบบ';if(/claude|codex|gemini/.test(s))return 'เครื่องมือ AI';return 'Process อื่น ๆ';}
+let googleDrivePoller=null;
+async function loadGoogleDriveConnector(){
+ const state=$('#googleDriveState');if(!state)return;
+ const account=$('#googleDriveAccount'),token=$('#googleDriveToken'),error=$('#googleDriveError'),redirect=$('#googleDriveRedirectHelp'),clientIdInput=$('#googleDriveClientId');
+ try{
+  const s=await api('/api/connectors/google-drive/status',undefined,undefined,12000);
+  state.textContent=s.connected?'Connected':(s.authorizationPending?'Waiting for approval':'Disconnected');
+  account.textContent=s.connected?('บัญชี: '+(s.account?.email||'ไม่ทราบอีเมล')+(s.account?.name?' · '+s.account.name:'')):(s.authorizationPending?'เปิดหน้า Google เพื่ออนุญาตสิทธิ์ แล้วรอสักครู่':'ยังไม่ได้เชื่อมต่อ Google Drive');
+  token.textContent=s.connected?('Token: '+(!s.hasRefreshToken?'ไม่มี refresh token · ':s.tokenExpired?'หมดอายุ (จะ refresh อัตโนมัติเมื่อเรียกใช้)':'ใช้งานได้ ถึง '+(s.tokenExpiresAt||'-'))+' · Scopes: '+(s.scopes||[]).join(' ')):(s.clientConfigured?'OAuth Client ตั้งค่าแล้ว ('+(s.configurationSource==='env'?'จาก env':'บันทึกในเครื่อง')+')':'ยังไม่ได้ตั้งค่า OAuth Client');
+  if(error)error.textContent=s.error||'';
+  if(redirect&&s.redirectUri)redirect.textContent='Redirect URI สำหรับ Google Cloud OAuth Client: '+s.redirectUri+' · Client Secret ถูกเข้ารหัสด้วย Windows DPAPI';
+  if(clientIdInput&&document.activeElement!==clientIdInput&&s.clientId)clientIdInput.value=s.clientId;
+  const details=$('#googleDriveConfigDetails');if(details)details.open=!s.clientConfigured;
+  if(s.authorizationPending){if(!googleDrivePoller)googleDrivePoller=setInterval(()=>{void loadGoogleDriveConnector().then(()=>{const current=$('#googleDriveState');if(current&&current.textContent!=='Waiting for approval'){clearInterval(googleDrivePoller);googleDrivePoller=null;}});},2500);}else if(googleDrivePoller){clearInterval(googleDrivePoller);googleDrivePoller=null;}
+ }catch(e){if(error)error.textContent='โหลดสถานะ Google Drive ไม่สำเร็จ: '+e.message;}
+}
+async function googleDriveAction(path,body,button){const error=$('#googleDriveError');if(error)error.textContent='';if(button)button.disabled=true;try{const result=await api(path,body||{},'POST');await loadGoogleDriveConnector();return result;}catch(e){if(error)error.textContent=e.message;}finally{if(button)button.disabled=false;}}
+const googleDriveConnectButton=$('#googleDriveConnect');if(googleDriveConnectButton)googleDriveConnectButton.addEventListener('click',()=>googleDriveAction('/api/connectors/google-drive/connect',{},googleDriveConnectButton));
+const googleDriveReconnectButton=$('#googleDriveReconnect');if(googleDriveReconnectButton)googleDriveReconnectButton.addEventListener('click',()=>googleDriveAction('/api/connectors/google-drive/reconnect',{},googleDriveReconnectButton));
+const googleDriveDisconnectButton=$('#googleDriveDisconnect');if(googleDriveDisconnectButton)googleDriveDisconnectButton.addEventListener('click',()=>googleDriveAction('/api/connectors/google-drive/disconnect',{revoke:true},googleDriveDisconnectButton));
+const googleDriveSaveConfigButton=$('#googleDriveSaveConfig');if(googleDriveSaveConfigButton)googleDriveSaveConfigButton.addEventListener('click',()=>{const clientId=$('#googleDriveClientId')?.value||'',clientSecret=$('#googleDriveClientSecret')?.value||'';void googleDriveAction('/api/connectors/google-drive/config',{clientId,clientSecret},googleDriveSaveConfigButton).then(result=>{if(result&&$('#googleDriveClientSecret'))$('#googleDriveClientSecret').value='';});});
 async function loadToolCenter(){
  const root=$('#toolCenterGroups'),updated=$('#toolCenterUpdated');if(!root)return;
  root.replaceChildren();updated.textContent='กำลังตรวจสอบ MCP Bridge และรายการเครื่องมือ…';
  try{
+  void loadGoogleDriveConnector();
   const errors=[];
   const [status,bridge,usage,catalog]=await Promise.all([
    api('/api/status',undefined,undefined,12000).catch(error=>{errors.push('/api/status: '+error.message);return{};}),
@@ -767,10 +807,10 @@ async function loadToolCenter(){
   const liveTools=(catalog.tools||[]).map(item=>String(item.name||'')).filter(Boolean);
   if(liveTools.length){
    groups.length=0;
-   const groupFor=name=>name.startsWith('serena__')?{title:'MCP · Serena (proxied)',note:'เครื่องมือจาก Serena upstream ผ่าน stdio'}:name.startsWith('browser_')?{title:'MCP · Ghost Browser',note:'เบราว์เซอร์ Headless แยกจาก Edge ของผู้ใช้'}:name.startsWith('skills_')?{title:'MCP · Skills',note:'ค้นหาและโหลด SKILL.md ที่ติดตั้งไว้'}:name==='request_user_input'||name.startsWith('task_')?{title:'MCP · Tasks & Elicitation',note:'ติดตามสถานะงานและรับข้อมูลเพิ่มเติมจากผู้ใช้'}:name.startsWith('desktop_')?{title:'MCP · Desktop screen (read-only)',note:'หน้าจอเดสก์ท็อป (อ่านอย่างเดียว)'}:name==='upstream_status'?{title:'MCP · Upstreams',note:'สถานะ upstream ที่เชื่อมต่อ'}:{title:'MCP · System & Files',note:'เครื่องมือระบบ ไฟล์ และติดตามงาน'};
+   const groupFor=name=>name.startsWith('google_drive_')?{title:'MCP · Google Drive',note:'Google Drive Connector ผ่าน OAuth ของผู้ใช้'}:name.startsWith('serena__')?{title:'MCP · Serena (proxied)',note:'เครื่องมือจาก Serena upstream ผ่าน stdio'}:name.startsWith('browser_')?{title:'MCP · Ghost Browser',note:'เบราว์เซอร์ Headless แยกจาก Edge ของผู้ใช้'}:name.startsWith('skills_')?{title:'MCP · Skills',note:'ค้นหาและโหลด SKILL.md ที่ติดตั้งไว้'}:name==='request_user_input'||name.startsWith('task_')?{title:'MCP · Tasks & Elicitation',note:'ติดตามสถานะงานและรับข้อมูลเพิ่มเติมจากผู้ใช้'}:name.startsWith('desktop_')?{title:'MCP · Desktop screen (read-only)',note:'หน้าจอเดสก์ท็อป (อ่านอย่างเดียว)'}:name==='upstream_status'?{title:'MCP · Upstreams',note:'สถานะ upstream ที่เชื่อมต่อ'}:{title:'MCP · System & Files',note:'เครื่องมือระบบ ไฟล์ และติดตามงาน'};
    for(const name of liveTools){const meta=groupFor(name);let group=groups.find(item=>item.title===meta.title);if(!group){group={...meta,items:[]};groups.push(group);}group.items.push(name);}
   }
-  const groupOrder=['MCP · System & Files','MCP · Ghost Browser','MCP · Skills','MCP · Tasks & Elicitation','MCP · Desktop screen (read-only)','MCP · Upstreams','MCP · Serena (proxied)'];
+  const groupOrder=['MCP · System & Files','MCP · Google Drive','MCP · Ghost Browser','MCP · Skills','MCP · Tasks & Elicitation','MCP · Desktop screen (read-only)','MCP · Upstreams','MCP · Serena (proxied)'];
   groups.sort((a,b)=>{const ia=groupOrder.indexOf(a.title),ib=groupOrder.indexOf(b.title);return (ia<0?99:ia)-(ib<0?99:ib);});
   if(!liveTools.length){const empty=document.createElement('div');empty.className='usage-empty';empty.textContent='ยังไม่มี Tool Catalog · Bridge จะเขียนรายการเมื่อเริ่มทำงานครั้งถัดไป';root.append(empty);}
   const toolCatalog=groups.flatMap(group=>group.items),byTool=usage.byTool||{},topTools=usage.topTools||[];

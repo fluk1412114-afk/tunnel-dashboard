@@ -7,8 +7,12 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @"
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class RemoteBridgeNative {
+  private static readonly object WriteLock = new object();
+  public static void WriteLine(string line) { lock (WriteLock) { Console.Out.WriteLine(line); Console.Out.Flush(); } }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, int data, UIntPtr extraInfo);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
@@ -18,6 +22,53 @@ public static class RemoteBridgeNative {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool Process32FirstW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern bool Process32NextW(IntPtr snapshot, ref PROCESSENTRY32W entry);
+  [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct PROCESSENTRY32W { public uint dwSize; public uint cntUsage; public uint th32ProcessID; public IntPtr th32DefaultHeapID; public uint th32ModuleID; public uint cntThreads; public uint th32ParentProcessID; public int pcPriClassBase; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile; }
+  private static Dictionary<uint, string> GetProcessNames() {
+    var names = new Dictionary<uint, string>();
+    IntPtr snapshot = CreateToolhelp32Snapshot(0x00000002, 0);
+    if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1)) return names;
+    try {
+      var entry = new PROCESSENTRY32W();
+      entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
+      if (Process32FirstW(snapshot, ref entry)) {
+        do {
+          string file = entry.szExeFile ?? "";
+          if (file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) file = file.Substring(0, file.Length - 4);
+          names[entry.th32ProcessID] = file;
+        } while (Process32NextW(snapshot, ref entry));
+      }
+    } finally { CloseHandle(snapshot); }
+    return names;
+  }
+  public static string[][] GetVisibleWindows() {
+    var names = GetProcessNames();
+    var windows = new List<string[]>();
+    EnumWindows((hWnd, lParam) => {
+      if (!IsWindowVisible(hWnd)) return true;
+      int length = GetWindowTextLength(hWnd);
+      if (length <= 0) return true;
+      var title = new StringBuilder(length + 1);
+      GetWindowText(hWnd, title, title.Capacity);
+      string text = title.ToString();
+      if (string.IsNullOrWhiteSpace(text)) return true;
+      uint processId;
+      GetWindowThreadProcessId(hWnd, out processId);
+      string name;
+      if (!names.TryGetValue(processId, out name)) name = "";
+      windows.Add(new string[] { processId.ToString(), name, text });
+      return true;
+    }, IntPtr.Zero);
+    return windows.ToArray();
+  }
   [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput { public ushort virtualKey; public ushort scanCode; public uint flags; public uint time; public UIntPtr extraInfo; }
   [StructLayout(LayoutKind.Sequential)] private struct MouseInput { public int dx; public int dy; public uint mouseData; public uint flags; public uint time; public UIntPtr extraInfo; }
   [StructLayout(LayoutKind.Explicit)] private struct InputUnion { [FieldOffset(0)] public KeyboardInput keyboard; [FieldOffset(0)] public MouseInput mouse; }
@@ -43,8 +94,89 @@ public static class RemoteBridgeNative {
     try { BringWindowToTop(hWnd); return SetForegroundWindow(hWnd); }
     finally { if (attachedForeground) AttachThreadInput(currentThread, foregroundThread, false); if (attachedTarget) AttachThreadInput(currentThread, targetThread, false); }
   }
+  public static bool IsForegroundProcess(uint processId) {
+    IntPtr foreground = GetForegroundWindow();
+    if (foreground == IntPtr.Zero) return false;
+    uint foregroundPid;
+    GetWindowThreadProcessId(foreground, out foregroundPid);
+    return foregroundPid == processId;
+  }
+}
+public static class RemoteBridgeInputGuard {
+  private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)] private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptX; public int ptY; }
+  [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int idHook, HookProc callback, IntPtr hMod, uint threadId);
+  [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+  [DllImport("user32.dll")] private static extern int GetMessage(out MSG msg, IntPtr hWnd, uint filterMin, uint filterMax);
+  [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);
+  [DllImport("user32.dll")] private static extern IntPtr DispatchMessage(ref MSG msg);
+  private const int WH_KEYBOARD_LL = 13; private const int WH_MOUSE_LL = 14; private const uint WM_HOTKEY = 0x0312;
+  private const int HOTKEY_TAKE = 0x5441; private const int HOTKEY_RETURN = 0x5442;
+  private static HookProc keyboardProc;
+  private static HookProc mouseProc;
+  private static long suppressUntil;
+  private static long lastUserEvent;
+  private static bool started;
+  public static bool HooksActive;
+  public static bool HotkeysActive;
+  public static bool Start() {
+    if (started) return true;
+    started = true;
+    var thread = new System.Threading.Thread(ThreadMain);
+    thread.IsBackground = true;
+    thread.Start();
+    return true;
+  }
+  public static void SuppressUserInput(int ms) {
+    long until = DateTime.UtcNow.Ticks + ms * TimeSpan.TicksPerMillisecond;
+    if (until > System.Threading.Interlocked.Read(ref suppressUntil)) System.Threading.Interlocked.Exchange(ref suppressUntil, until);
+  }
+  private static void ThreadMain() {
+    keyboardProc = KeyboardHook; mouseProc = MouseHook;
+    IntPtr keyboard = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardProc, IntPtr.Zero, 0);
+    IntPtr mouse = SetWindowsHookEx(WH_MOUSE_LL, mouseProc, IntPtr.Zero, 0);
+    HooksActive = keyboard != IntPtr.Zero && mouse != IntPtr.Zero;
+    bool take = RegisterHotKey(IntPtr.Zero, HOTKEY_TAKE, 0x0001 | 0x0002, 0x51);
+    bool ret = RegisterHotKey(IntPtr.Zero, HOTKEY_RETURN, 0x0001 | 0x0002, 0x52);
+    HotkeysActive = take && ret;
+    RemoteBridgeNative.WriteLine("{\"event\":\"controlGuard\",\"active\":" + (HooksActive ? "true" : "false") + ",\"hotkeys\":" + (HotkeysActive ? "true" : "false") + "}");
+    MSG msg;
+    while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
+      if (msg.message == WM_HOTKEY) {
+        int id = msg.wParam.ToInt32();
+        string name = id == HOTKEY_TAKE ? "takeControl" : (id == HOTKEY_RETURN ? "returnControl" : "unknown");
+        RemoteBridgeNative.WriteLine("{\"event\":\"hotkey\",\"name\":\"" + name + "\"}");
+      }
+    }
+  }
+  private static void ReportUserInput(string kind) {
+    if (DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref suppressUntil)) return;
+    long now = DateTime.UtcNow.Ticks;
+    long last = System.Threading.Interlocked.Read(ref lastUserEvent);
+    if (now - last < TimeSpan.TicksPerMillisecond * 300) return;
+    if (System.Threading.Interlocked.CompareExchange(ref lastUserEvent, now, last) != last) return;
+    RemoteBridgeNative.WriteLine("{\"event\":\"userInput\",\"kind\":\"" + kind + "\"}");
+  }
+  private static IntPtr KeyboardHook(int nCode, IntPtr wParam, IntPtr lParam) {
+    if (nCode >= 0) {
+      int flags = Marshal.ReadInt32(lParam, 8);
+      if ((flags & 0x10) == 0) ReportUserInput("keyboard");
+    }
+    return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+  }
+  private static IntPtr MouseHook(int nCode, IntPtr wParam, IntPtr lParam) {
+    if (nCode >= 0) {
+      int flags = Marshal.ReadInt32(lParam, 12);
+      if ((flags & 0x03) == 0) ReportUserInput("mouse");
+    }
+    return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+  }
 }
 "@
+if ($env:TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL -ne '0') {
+  try { [void][RemoteBridgeInputGuard]::Start() } catch { }
+}
 while ($null -ne ($line = [Console]::In.ReadLine())) {
   if ([string]::IsNullOrWhiteSpace($line)) { continue }
   $requestId = $null
@@ -53,15 +185,46 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $requestId = [string]$request.id
     $action = [string]$request.action
     $options = $request.options
+    [RemoteBridgeInputGuard]::SuppressUserInput(200)
     switch ($action) {
       'Screenshot' {
         $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
-        $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+        $source = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
         try {
-          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-          try { $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $bitmap.Size); $bitmap.Save([string]$options.outputPath, [System.Drawing.Imaging.ImageFormat]::Png) }
+          $graphics = [System.Drawing.Graphics]::FromImage($source)
+          try { $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $source.Size) }
           finally { $graphics.Dispose() }
-        } finally { $bitmap.Dispose() }
+          $final = $source
+          $maxWidth = 0
+          if ($options.maxWidth) { $maxWidth = [Math]::Max(160, [int]$options.maxWidth) }
+          if ($maxWidth -gt 0 -and $source.Width -gt $maxWidth) {
+            $height = [int][Math]::Round($source.Height * ($maxWidth / $source.Width))
+            $scaled = New-Object System.Drawing.Bitmap($maxWidth, $height)
+            $scaleGraphics = [System.Drawing.Graphics]::FromImage($scaled)
+            try { $scaleGraphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $scaleGraphics.DrawImage($source, 0, 0, $maxWidth, $height) }
+            finally { $scaleGraphics.Dispose() }
+            $final = $scaled
+          }
+          try {
+            if ([string]$options.format -eq 'jpeg') {
+              $quality = 60
+              if ($options.quality) { $quality = [int]$options.quality }
+              $quality = [Math]::Min(100, [Math]::Max(1, $quality))
+              Add-Type -AssemblyName PresentationCore
+              $bmpStream = New-Object System.IO.MemoryStream
+              try {
+                $final.Save($bmpStream, [System.Drawing.Imaging.ImageFormat]::Bmp)
+                $bmpStream.Position = 0
+                $decoder = [System.Windows.Media.Imaging.BitmapDecoder]::Create($bmpStream, [System.Windows.Media.Imaging.BitmapCreateOptions]::None, [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad)
+                $encoder = New-Object System.Windows.Media.Imaging.JpegBitmapEncoder
+                $encoder.QualityLevel = $quality
+                $encoder.Frames.Add($decoder.Frames[0])
+                $outStream = [System.IO.File]::Create([string]$options.outputPath)
+                try { $encoder.Save($outStream) } finally { $outStream.Dispose() }
+              } finally { $bmpStream.Dispose() }
+            } else { $final.Save([string]$options.outputPath, [System.Drawing.Imaging.ImageFormat]::Png) }
+          } finally { if (-not [object]::ReferenceEquals($final, $source)) { $final.Dispose() } }
+        } finally { $source.Dispose() }
         $output = 'SCREENSHOT_OK'
       }
       'ScreenInfo' {
@@ -74,10 +237,11 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         if ($target.MainWindowHandle -eq 0) { throw "Process $($options.processId) has no main window." }
         if (-not [RemoteBridgeNative]::ActivateWindow($target.MainWindowHandle)) { throw "Windows did not grant foreground focus to process $($options.processId)." }
         Start-Sleep -Milliseconds 100
+        if (-not [RemoteBridgeNative]::IsForegroundProcess([uint32]$target.Id)) { throw "Windows did not confirm foreground focus for process $($options.processId)." }
         $output = @{ processId = $target.Id; processName = $target.ProcessName; title = $target.MainWindowTitle; focused = $true } | ConvertTo-Json -Compress
       }
       'GetWindows' {
-        $windows = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and -not [string]::IsNullOrWhiteSpace($_.MainWindowTitle) } | Sort-Object ProcessName | ForEach-Object { @{ processId = $_.Id; processName = $_.ProcessName; title = $_.MainWindowTitle } })
+        $windows = @([RemoteBridgeNative]::GetVisibleWindows() | ForEach-Object { @{ processId = [int]$_[0]; processName = [string]$_[1]; title = [string]$_[2] } } | Sort-Object { $_.processName })
         $output = ConvertTo-Json -InputObject $windows -Compress -Depth 5
       }
       'Move' {
@@ -128,8 +292,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       }
       default { throw "Unsupported desktop action: $action" }
     }
-    @{ id = $requestId; ok = $true; output = $output } | ConvertTo-Json -Compress -Depth 4 | ForEach-Object { [Console]::Out.WriteLine($_) }
+    [RemoteBridgeNative]::WriteLine((@{ id = $requestId; ok = $true; output = $output } | ConvertTo-Json -Compress -Depth 4))
   } catch {
-    @{ id = $requestId; ok = $false; error = [string]$_.Exception.Message } | ConvertTo-Json -Compress -Depth 4 | ForEach-Object { [Console]::Out.WriteLine($_) }
+    [RemoteBridgeNative]::WriteLine((@{ id = $requestId; ok = $false; error = [string]$_.Exception.Message } | ConvertTo-Json -Compress -Depth 4))
   }
 }

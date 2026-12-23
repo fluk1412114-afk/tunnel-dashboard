@@ -15,6 +15,8 @@ import { startClaudeHttpGateway } from './claude-http.mjs';
 import { registerSkillsTools } from './skills.mjs';
 import { registerTaskTools } from './tasks.mjs';
 import { registerComputerTools } from './computer-tools.mjs';
+import { startScreenStream } from './screen-stream.mjs';
+import { registerGoogleDriveTools } from './google-drive-tools.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -63,6 +65,9 @@ function buildActivityDetails(name, args) {
   return null;
 }
 let activeToolCalls = 0;
+let telemetryQueue = Promise.resolve();
+// Telemetry is written off the tool-call path so disk I/O does not add command latency.
+const queueTelemetry = task => { telemetryQueue = telemetryQueue.then(task).catch(() => {}); };
 let activeTrace = null;
 let draining = false;
 const registerTool = server.registerTool.bind(server);
@@ -82,9 +87,9 @@ server.registerTool = (name, config, handler) => {
   const traceId = traceContext?.traceId || callId;
   const parentId = traceContext?.lastCallId || null;
   let details = buildActivityDetails(name, args);
-  const recordActivity = async (status, durationMs = 0, outputChunk = '') => { try { await appendRotatingJsonl(ACTIVITY_FILE, JSON.stringify({ at: new Date().toISOString(), startedAt, callId, traceId, ...(parentId ? { parentId } : {}), tool: name, status, durationMs, ...(details && status === 'doing' ? { details } : {}), ...(outputChunk ? { outputChunk } : {}) }) + String.fromCharCode(10)); } catch { } };
+  const recordActivity = (status, durationMs = 0, outputChunk = '') => { queueTelemetry(() => appendRotatingJsonl(ACTIVITY_FILE, JSON.stringify({ at: new Date().toISOString(), startedAt, callId, traceId, ...(parentId ? { parentId } : {}), tool: name, status, durationMs, ...(details && status === 'doing' ? { details } : {}), ...(outputChunk ? { outputChunk } : {}) }) + String.fromCharCode(10))); };
   const onPowerShellOutput = (stream, chunk) => { if (!details || details.kind !== 'command') return; const clean = String(chunk).replace(/(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]').replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]').replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED]'); if (clean) void recordActivity('streaming', 0, '[' + stream + '] ' + clean); };
-  await recordActivity('doing');
+  recordActivity('doing');
   const inputChars = Buffer.byteLength(JSON.stringify(args) || '', 'utf8');
   let outputChars = 0;
   let outcome = 'success';
@@ -99,27 +104,29 @@ server.registerTool = (name, config, handler) => {
     throw error;
   } finally {
     activeToolCalls = Math.max(0, activeToolCalls - 1);
-    try { const session = JSON.parse(await fs.readFile(SESSION_USAGE_FILE, 'utf8')); session.inputTokens=(Number(session.inputTokens)||0)+Math.ceil(inputChars/4); session.outputTokens=(Number(session.outputTokens)||0)+Math.ceil(outputChars/4); session.totalTokens=session.inputTokens+session.outputTokens; await fs.writeFile(SESSION_USAGE_FILE,JSON.stringify(session),'utf8'); } catch { }
-    await recordActivity(outcome === 'error' ? 'error' : 'done', Date.now() - started);
+    queueTelemetry(async () => { try { const session = JSON.parse(await fs.readFile(SESSION_USAGE_FILE, 'utf8')); session.inputTokens=(Number(session.inputTokens)||0)+Math.ceil(inputChars/4); session.outputTokens=(Number(session.outputTokens)||0)+Math.ceil(outputChars/4); session.totalTokens=session.inputTokens+session.outputTokens; await fs.writeFile(SESSION_USAGE_FILE,JSON.stringify(session),'utf8'); } catch { } });
+    recordActivity(outcome === 'error' ? 'error' : 'done', Date.now() - started);
     if (traceContext && activeTrace === traceContext && name !== 'work_trace' || traceContext && activeTrace === traceContext && input.action !== 'end') traceContext.lastCallId = callId;
     if (name === 'work_trace' && input.action === 'end' && activeTrace === traceContext) activeTrace = null;
-    try {
-      await fs.mkdir(path.dirname(USAGE_FILE), { recursive: true });
-      await fs.appendFile(USAGE_FILE, JSON.stringify({
-        at: new Date().toISOString(),
-        callId,
-        traceId,
-        ...(parentId ? { parentId } : {}),
-        tool: name,
-        durationMs: Date.now() - started,
-        inputTokensEstimate: Math.ceil(inputChars / 4),
-        outputTokensEstimate: Math.ceil(outputChars / 4),
-        totalTokensEstimate: Math.ceil((inputChars + outputChars) / 4),
-        outcome
-      }) + '\n', 'utf8');
-    } catch {
-      // Usage tracking must never interrupt a Remote tool call.
-    }
+    queueTelemetry(async () => {
+      try {
+        await fs.mkdir(path.dirname(USAGE_FILE), { recursive: true });
+        await fs.appendFile(USAGE_FILE, JSON.stringify({
+          at: new Date().toISOString(),
+          callId,
+          traceId,
+          ...(parentId ? { parentId } : {}),
+          tool: name,
+          durationMs: Date.now() - started,
+          inputTokensEstimate: Math.ceil(inputChars / 4),
+          outputTokensEstimate: Math.ceil(outputChars / 4),
+          totalTokensEstimate: Math.ceil((inputChars + outputChars) / 4),
+          outcome
+        }) + '\n', 'utf8');
+      } catch {
+        // Usage tracking must never interrupt a Remote tool call.
+      }
+    });
   }
   };
   toolDefinitions.push([name, config, wrappedHandler]);
@@ -225,7 +232,65 @@ const desktopWorkerScript = fileURLToPath(new URL('./desktop-worker.ps1', import
 let desktopWorker = null;
 let desktopWorkerSequence = 0;
 let desktopActionQueue = Promise.resolve();
+let interactiveActions = 0;
+let feedbackCaptures = 0;
 const activeDesktopActions = new Set();
+const pendingDesktop = new Map();
+const ignorePhysicalInput = process.env.TUNNEL_DASHBOARD_CONTROL_INPUT_GUARD === '0';
+const USER_CONTROL_ERROR = 'User has taken control of the desktop. AI desktop actions are blocked until control is returned.';
+const controlState = { owner: 'NONE', generation: 0, changedAt: null, reason: '', lastUserInputAt: null, sessionActive: false, guardActive: false, ignoreInputUntil: 0 };
+function stopStreamForControl() { try { if (screenStream) screenStream.stop(); } catch { } }
+function cancelPendingDesktop(reason) { for (const reject of pendingDesktop.values()) { try { reject(new Error(reason)); } catch { } } pendingDesktop.clear(); }
+function takeControl(reason) {
+  if (controlState.owner !== 'USER') {
+    controlState.generation++;
+    controlState.changedAt = new Date().toISOString();
+    controlState.reason = reason;
+  }
+  controlState.owner = 'USER';
+  cancelPendingDesktop('Action cancelled: user took control of the desktop.');
+  stopStreamForControl();
+  return controlApi.status();
+}
+function returnControl(reason) {
+  if (controlState.owner !== 'USER') return controlApi.status();
+  controlState.owner = controlState.sessionActive ? 'AI' : 'NONE';
+  controlState.changedAt = new Date().toISOString();
+  controlState.reason = reason;
+  // Ignore physical input briefly so the hand leaving the hotkey does not re-trigger take-control.
+  controlState.ignoreInputUntil = Date.now() + 800;
+  return controlApi.status();
+}
+const controlApi = {
+  status: () => ({ owner: controlState.owner, generation: controlState.generation, changedAt: controlState.changedAt, reason: controlState.reason, lastUserInputAt: controlState.lastUserInputAt, sessionActive: controlState.sessionActive, guardActive: controlState.guardActive }),
+  takeControl: reason => takeControl(reason || 'tool'),
+  returnControl: reason => returnControl(reason || 'tool'),
+  emergencyStop: () => takeControl('emergencyStop'),
+  setSessionActive: active => {
+    controlState.sessionActive = Boolean(active);
+    if (controlState.sessionActive) {
+      if (controlState.owner !== 'USER') { controlState.owner = 'AI'; controlState.reason = 'session started'; controlState.changedAt = new Date().toISOString(); }
+    } else {
+      if (controlState.owner === 'AI') { controlState.owner = 'NONE'; controlState.reason = 'session stopped'; controlState.changedAt = new Date().toISOString(); }
+      controlState.generation++;
+      cancelPendingDesktop('Action cancelled: computer session stopped.');
+    }
+  },
+  ensureAiAllowed: () => { if (controlState.owner === 'USER') throw new Error(USER_CONTROL_ERROR); }
+};
+function handleDesktopWorkerEvent(event) {
+  if (event.event === 'controlGuard') { controlState.guardActive = Boolean(event.active) && Boolean(event.hotkeys); return; }
+  if (event.event === 'userInput') {
+    controlState.lastUserInputAt = new Date().toISOString();
+    if (!ignorePhysicalInput && controlState.owner === 'AI' && Date.now() >= controlState.ignoreInputUntil) takeControl('userInput:' + String(event.kind || 'input'));
+    return;
+  }
+  if (event.event === 'hotkey') {
+    controlState.lastUserInputAt = new Date().toISOString();
+    if (event.name === 'takeControl') takeControl('hotkey');
+    else if (event.name === 'returnControl') returnControl('hotkey');
+  }
+}
 function startDesktopWorker() {
   if (desktopWorker && !desktopWorker.closed && desktopWorker.child.exitCode === null) return desktopWorker;
   const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'RemoteSigned', '-File', desktopWorkerScript], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -248,6 +313,7 @@ function startDesktopWorker() {
       let response;
       try { response = JSON.parse(line); }
       catch { worker.stderr = (worker.stderr + line).slice(-12000); continue; }
+      if (response.event) { try { handleDesktopWorkerEvent(response); } catch { } continue; }
       const pending = worker.pending;
       if (!pending || response.id !== pending.id) continue;
       worker.pending = null;
@@ -304,14 +370,40 @@ async function runDesktopAction(action, options) {
   });
 }
 async function desktopAction(action, options = {}) {
+  if (controlState.owner === 'USER') throw new Error(USER_CONTROL_ERROR);
   const guardKey = JSON.stringify([action, options]);
   if (activeDesktopActions.has(guardKey)) throw new Error('An identical desktop action is already queued or running.');
   activeDesktopActions.add(guardKey);
+  const interactive = action !== 'Screenshot';
+  if (interactive) interactiveActions++;
+  const generation = controlState.generation;
+  const runIfAllowed = () => {
+    if (controlState.owner === 'USER' || controlState.generation !== generation) throw new Error('Action cancelled: user took control of the desktop.');
+    return runDesktopAction(action, options);
+  };
+  let cancelReject;
+  const cancelled = new Promise((resolve, reject) => { cancelReject = reject; });
+  pendingDesktop.set(guardKey, cancelReject);
   // Serialize requests because the persistent STA worker has one command/response channel.
-  const operation = desktopActionQueue.then(() => runDesktopAction(action, options), () => runDesktopAction(action, options));
+  const operation = desktopActionQueue.then(runIfAllowed, runIfAllowed);
   desktopActionQueue = operation.catch(() => {});
-  try { return await operation; }
-  finally { activeDesktopActions.delete(guardKey); }
+  try { return await Promise.race([operation, cancelled]); }
+  finally { pendingDesktop.delete(guardKey); activeDesktopActions.delete(guardKey); if (interactive) interactiveActions--; }
+}
+async function captureJpegFrame({ quality = 60, maxWidth = 1280 } = {}) {
+  const file = path.join(os.tmpdir(), `td-stream-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.jpg`);
+  try {
+    await desktopAction('Screenshot', { outputPath: file, format: 'jpeg', quality, maxWidth });
+    return await fs.readFile(file);
+  } finally {
+    await fs.rm(file, { force: true }).catch(() => {});
+  }
+}
+// Feedback captures pause the background stream loop so observe/wait_change does not double-capture.
+async function captureFeedbackFrame(options) {
+  feedbackCaptures++;
+  try { return await captureJpegFrame(options); }
+  finally { feedbackCaptures--; }
 }
 
 server.registerTool('system_info', { description: 'Read basic Windows system, user, Node.js and memory information.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => textResult({ platform: os.platform(), release: os.release(), hostname: os.hostname(), user: USER, node: process.version, cwd: process.cwd(), totalMemory: os.totalmem(), freeMemory: os.freemem() }));
@@ -340,7 +432,15 @@ server.registerTool('desktop_type_text', { description: 'Paste text into the cur
 server.registerTool('desktop_keypress', { description: 'Send a Windows SendKeys sequence to the focused application, e.g. {ENTER}, ^l, or %({TAB}).', inputSchema: z.object({ keys: z.string().min(1).max(100) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ keys }) => { try { return textResult(await desktopAction('KeyPress', { key: keys })); } catch (e) { return errorResult(e); } });
 }
 
-registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0' });
+let screenStream = null;
+const screenStreamApi = {
+  start: options => { if (!screenStream) throw new Error('Screen stream server is not available. Check Bridge startup logs.'); return screenStream.start(options); },
+  stop: () => (screenStream ? screenStream.stop() : { available: false, active: false, subscribers: 0 }),
+  snapshot: () => (screenStream ? { available: true, ...screenStream.snapshot() } : { available: false, active: false, subscribers: 0 })
+};
+registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0', screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi });
+// Prewarm the persistent worker so the first desktop command does not pay the PowerShell startup cost.
+if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0') startDesktopWorker();
 
 const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}${INSTANCE_ID === 'legacy' ? '' : '-'+INSTANCE_ID}`;
 let handoverServer = null;
@@ -350,6 +450,8 @@ const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 let shutdownPromise = null;
 let browserShutdown = async () => {};
 let claudeHttpShutdown = async () => {};
+let screenStreamShutdown = async () => {};
+let googleDriveShutdown = () => {};
 
 async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
   if (shutdownPromise) return shutdownPromise;
@@ -364,10 +466,15 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
       return false;
     }
     process.stderr.write('[remote] Bridge shutdown: ' + reason + '; remaining tool calls=' + activeToolCalls + '\n');
+    try { await telemetryQueue; } catch { }
     try { await stopDesktopWorker(); }
     catch (error) { process.stderr.write('[remote] Desktop worker shutdown warning: ' + error.message + '\\n'); }
     try { await claudeHttpShutdown(); }
     catch (error) { process.stderr.write('[remote] Claude HTTP shutdown warning: ' + error.message + '\\n'); }
+    try { await screenStreamShutdown(); }
+    catch (error) { process.stderr.write('[remote] Screen stream shutdown warning: ' + error.message + '\\n'); }
+    try { googleDriveShutdown(); }
+    catch (error) { process.stderr.write('[remote] Google Drive shutdown warning: ' + error.message + '\\n'); }
     try { await browserShutdown(); }
     catch (error) { process.stderr.write('[remote] Ghost Browser shutdown warning: ' + error.message + '\\n'); }
     try { await closeUpstreams(); }
@@ -458,6 +565,8 @@ async function startHandoverServer() {
 await registerUpstreamTools(server);
 registerSkillsTools(server, { project: PROJECT, bridge: path.dirname(fileURLToPath(import.meta.url)), dataRoot: DATA_ROOT, schema: z });
 registerTaskTools(server, { dataRoot: DATA_ROOT, schema: z, inputRequired, acceptedContent });
+const googleDrive = registerGoogleDriveTools(server, { schema: z });
+googleDriveShutdown = () => googleDrive.shutdown();
 server.registerTool('work_trace', {
   description: 'Record an explicit, user-safe task trace. Start one task, update its concise progress summary, and end it. Records stated goals and summaries, never hidden model reasoning.',
   inputSchema: z.object({ action: z.enum(['start', 'update', 'end']), goal: z.string().max(1000).optional(), summary: z.string().max(2000).optional(), rationale: z.string().max(1500).optional() })
@@ -514,6 +623,15 @@ process.once('SIGTERM', () => { void shutdownBridge('SIGTERM'); });
 const transport = new StdioServerTransport();
 await server.connect(transport);
 claudeHttpShutdown = await startClaudeHttpGateway({ toolDefinitions, dataRoot: DATA_ROOT });
+if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0' && process.env.TUNNEL_DASHBOARD_SCREEN_STREAM !== '0') {
+  try {
+    screenStream = await startScreenStream({ dataRoot: DATA_ROOT, captureJpeg: captureJpegFrame, isBusy: () => interactiveActions > 0 || feedbackCaptures > 0 });
+    screenStreamShutdown = screenStream.shutdown;
+  } catch (error) {
+    screenStream = null;
+    process.stderr.write('[remote] Screen stream server unavailable: ' + String(error?.message || error) + '\\n');
+  }
+}
 // Publish the live tool catalog so the Dashboard Tool Center reflects this Bridge, including proxied upstreams.
 const toolCatalogFile = path.join(DATA_ROOT, 'bridge-tools.json');
 try {

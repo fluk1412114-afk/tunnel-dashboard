@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "node index.mjs",
-    "test": "node feedback.test.mjs && node google-drive.test.mjs && node smoke-test.mjs"
+    "test": "node feedback.test.mjs && node google-drive.test.mjs && node smoke-test.mjs",
+    "test:e2e:computer": "node computer-e2e.manual.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "^2.4.0",

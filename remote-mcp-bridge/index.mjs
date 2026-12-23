@@ -635,7 +635,7 @@ if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0' && process.env.T
 // Publish the live tool catalog so the Dashboard Tool Center reflects this Bridge, including proxied upstreams.
 const toolCatalogFile = path.join(DATA_ROOT, 'bridge-tools.json');
 try {
-  const catalog = { pid: process.pid, updatedAt: new Date().toISOString(), tools: toolDefinitions.map(([name, config]) => ({ name, title: String(config?.title || '') })), upstreams: getUpstreamStatuses() };
+  const catalog = { pid: process.pid, startupId: process.env.TUNNEL_DASHBOARD_STARTUP_ID || '', updatedAt: new Date().toISOString(), tools: toolDefinitions.map(([name, config]) => ({ name, title: String(config?.title || '') })), upstreams: getUpstreamStatuses() };
   const temporary = toolCatalogFile + '.tmp-' + process.pid;
   await fs.writeFile(temporary, JSON.stringify(catalog), 'utf8');
   await fs.rename(temporary, toolCatalogFile);

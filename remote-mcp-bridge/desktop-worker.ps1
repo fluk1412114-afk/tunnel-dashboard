@@ -16,6 +16,7 @@ public static class RemoteBridgeNative {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, int data, UIntPtr extraInfo);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -83,16 +84,36 @@ public static class RemoteBridgeNative {
     inputs[3].type = keyboard; inputs[3].data.keyboard.virtualKey = 0x11; inputs[3].data.keyboard.flags = keyUp;
     return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
   }
+  public static bool SendKeyChord(ushort[] virtualKeys) {
+    if (virtualKeys == null || virtualKeys.Length == 0) return false;
+    Input[] inputs = new Input[virtualKeys.Length * 2];
+    for (int i = 0; i < virtualKeys.Length; i++) {
+      inputs[i].type = 1;
+      inputs[i].data.keyboard.virtualKey = virtualKeys[i];
+    }
+    for (int i = 0; i < virtualKeys.Length; i++) {
+      int source = virtualKeys.Length - 1 - i;
+      int target = virtualKeys.Length + i;
+      inputs[target].type = 1;
+      inputs[target].data.keyboard.virtualKey = virtualKeys[source];
+      inputs[target].data.keyboard.flags = 0x0002;
+    }
+    return SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input))) == inputs.Length;
+  }
   public static bool ActivateWindow(IntPtr hWnd) {
     if (hWnd == IntPtr.Zero) return false;
-    ShowWindowAsync(hWnd, 9);
+    ShowWindowAsync(hWnd, 3);
     uint targetPid; uint targetThread = GetWindowThreadProcessId(hWnd, out targetPid);
     uint currentThread = GetCurrentThreadId();
     IntPtr foreground = GetForegroundWindow(); uint foregroundPid; uint foregroundThread = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, out foregroundPid);
     bool attachedTarget = targetThread != 0 && targetThread != currentThread && AttachThreadInput(currentThread, targetThread, true);
     bool attachedForeground = foregroundThread != 0 && foregroundThread != currentThread && foregroundThread != targetThread && AttachThreadInput(currentThread, foregroundThread, true);
-    try { BringWindowToTop(hWnd); return SetForegroundWindow(hWnd); }
-    finally { if (attachedForeground) AttachThreadInput(currentThread, foregroundThread, false); if (attachedTarget) AttachThreadInput(currentThread, targetThread, false); }
+    try {
+      BringWindowToTop(hWnd);
+      SetForegroundWindow(hWnd);
+      System.Threading.Thread.Sleep(200);
+      return IsForegroundProcess(targetPid) && IsZoomed(hWnd);
+    } finally { if (attachedForeground) AttachThreadInput(currentThread, foregroundThread, false); if (attachedTarget) AttachThreadInput(currentThread, targetThread, false); }
   }
   public static bool IsForegroundProcess(uint processId) {
     IntPtr foreground = GetForegroundWindow();
@@ -232,13 +253,63 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $screens = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { @{ deviceName = $_.DeviceName; primary = $_.Primary; bounds = @{ x = $_.Bounds.X; y = $_.Bounds.Y; width = $_.Bounds.Width; height = $_.Bounds.Height } } })
         $output = @{ x = $bounds.Left; y = $bounds.Top; width = $bounds.Width; height = $bounds.Height; monitorCount = $screens.Count; monitors = $screens } | ConvertTo-Json -Compress -Depth 6
       }
+      'AccessibilityTree' {
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        if ($options.processId) {
+          $condition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$options.processId)
+          $root = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
+          if ($null -eq $root) { throw "No accessible top-level window for process $($options.processId)." }
+        }
+        $maxNodes = [Math]::Min(500, [Math]::Max(1, [int]$options.maxNodes))
+        $maxDepth = [Math]::Min(8, [Math]::Max(0, [int]$options.maxDepth))
+        $nodes = New-Object System.Collections.ArrayList
+        $stack = New-Object System.Collections.Stack
+        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+        $stack.Push(@{ element = $root; depth = 0 })
+        while ($stack.Count -gt 0 -and $nodes.Count -lt $maxNodes) {
+          $item = $stack.Pop()
+          $element = $item.element
+          try {
+            $current = $element.Current
+            $rect = $current.BoundingRectangle
+            $node = @{
+              name = [string]$current.Name
+              automationId = [string]$current.AutomationId
+              controlType = [string]$current.ControlType.ProgrammaticName
+              className = [string]$current.ClassName
+              processId = [int]$current.ProcessId
+              enabled = [bool]$current.IsEnabled
+              offscreen = [bool]$current.IsOffscreen
+              bounds = @{ x = [double]$rect.Left; y = [double]$rect.Top; width = [double]$rect.Width; height = [double]$rect.Height }
+              depth = [int]$item.depth
+            }
+          } catch { continue }
+          [void]$nodes.Add($node)
+          if ([int]$item.depth -ge $maxDepth) { continue }
+          $children = New-Object System.Collections.ArrayList
+          try {
+            $child = $walker.GetFirstChild($element)
+            while ($null -ne $child -and ($children.Count + $stack.Count) -lt ($maxNodes * 2)) {
+              [void]$children.Add($child)
+              $child = $walker.GetNextSibling($child)
+            }
+          } catch { }
+          for ($index = $children.Count - 1; $index -ge 0; $index--) {
+            $stack.Push(@{ element = $children[$index]; depth = [int]$item.depth + 1 })
+          }
+        }
+        $output = @{ processId = if ($options.processId) { [int]$options.processId } else { $null }; maxNodes = $maxNodes; maxDepth = $maxDepth; count = $nodes.Count; truncated = ($stack.Count -gt 0); nodes = @($nodes.ToArray()) } | ConvertTo-Json -Compress -Depth 8
+      }
       'FocusWindow' {
         $target = Get-Process -Id ([int]$options.processId) -ErrorAction Stop
         if ($target.MainWindowHandle -eq 0) { throw "Process $($options.processId) has no main window." }
         if (-not [RemoteBridgeNative]::ActivateWindow($target.MainWindowHandle)) { throw "Windows did not grant foreground focus to process $($options.processId)." }
-        Start-Sleep -Milliseconds 100
+        Start-Sleep -Milliseconds 250
         if (-not [RemoteBridgeNative]::IsForegroundProcess([uint32]$target.Id)) { throw "Windows did not confirm foreground focus for process $($options.processId)." }
-        $output = @{ processId = $target.Id; processName = $target.ProcessName; title = $target.MainWindowTitle; focused = $true } | ConvertTo-Json -Compress
+        if (-not [RemoteBridgeNative]::IsZoomed($target.MainWindowHandle)) { throw "Windows did not confirm that process $($options.processId) is maximized." }
+        $output = @{ processId = $target.Id; processName = $target.ProcessName; title = $target.MainWindowTitle; focused = $true; maximized = $true } | ConvertTo-Json -Compress
       }
       'GetWindows' {
         $windows = @([RemoteBridgeNative]::GetVisibleWindows() | ForEach-Object { @{ processId = [int]$_[0]; processName = [string]$_[1]; title = [string]$_[2] } } | Sort-Object { $_.processName })
@@ -261,11 +332,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $output = 'DRAG_OK'
       }
       'Click' {
-        [RemoteBridgeNative]::SetCursorPos([int]$options.x, [int]$options.y) | Out-Null
+        if (-not [RemoteBridgeNative]::SetCursorPos([int]$options.x, [int]$options.y)) { throw 'SetCursorPos failed before click.' }
+        Start-Sleep -Milliseconds 35
         if ($options.button -eq 'right') { $down = 0x0008; $up = 0x0010 }
         elseif ($options.button -eq 'middle') { $down = 0x0020; $up = 0x0040 }
         else { $down = 0x0002; $up = 0x0004 }
         [RemoteBridgeNative]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 35
         [RemoteBridgeNative]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
         $output = 'CLICK_OK'
       }
@@ -284,7 +357,28 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         if (-not [RemoteBridgeNative]::SendCtrlV()) { throw 'SendInput could not dispatch the Ctrl+V keystrokes.' }
         $output = 'TYPE_DISPATCHED'
       }
-      'KeyPress' { [System.Windows.Forms.SendKeys]::SendWait([string]$options.key); $output = 'KEY_OK' }
+      'KeyPress' {
+        $keySequence = [string]$options.key
+        $chord = [regex]::Match($keySequence, '^\^([A-Za-z])$')
+        $named = @{
+          '{ENTER}' = [uint16]0x0D; '{TAB}' = [uint16]0x09; '{ESC}' = [uint16]0x1B;
+          '{ESCAPE}' = [uint16]0x1B; '{BACKSPACE}' = [uint16]0x08; '{DELETE}' = [uint16]0x2E;
+          '{SPACE}' = [uint16]0x20; '{F5}' = [uint16]0x74; '{HOME}' = [uint16]0x24;
+          '{END}' = [uint16]0x23; '{UP}' = [uint16]0x26; '{DOWN}' = [uint16]0x28;
+          '{LEFT}' = [uint16]0x25; '{RIGHT}' = [uint16]0x27; '{PGUP}' = [uint16]0x21; '{PGDN}' = [uint16]0x22
+        }
+        if ($chord.Success) {
+          $letter = [uint16][char]$chord.Groups[1].Value.ToUpperInvariant()
+          if (-not [RemoteBridgeNative]::SendKeyChord([uint16[]]@([uint16]0x11, $letter))) { throw 'SendInput could not dispatch the Ctrl+letter chord.' }
+          $output = 'KEY_OK_NATIVE'
+        } elseif ($named.ContainsKey($keySequence.ToUpperInvariant())) {
+          if (-not [RemoteBridgeNative]::SendKeyChord([uint16[]]@($named[$keySequence.ToUpperInvariant()]))) { throw 'SendInput could not dispatch the named key.' }
+          $output = 'KEY_OK_NATIVE'
+        } else {
+          [System.Windows.Forms.SendKeys]::SendWait($keySequence)
+          $output = 'KEY_OK'
+        }
+      }
       'Scroll' {
         [RemoteBridgeNative]::SetCursorPos([int]$options.x, [int]$options.y) | Out-Null
         [RemoteBridgeNative]::mouse_event(0x0800, 0, 0, ([int]$options.delta * 120), [UIntPtr]::Zero)

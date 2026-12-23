@@ -3,12 +3,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import * as z from 'zod/v4';
 import { registerComputerTools } from './computer-tools.mjs';
+import { getScreenshotGeometry, screenshotToPhysicalPoint } from './desktop-coordinates.mjs';
 
 const tools = new Map();
 const server = { registerTool(name, config, handler) { tools.set(name, handler); } };
 let frame = Buffer.from('frame-a');
 let actionBehavior = async () => 'CLICK_OK';
-const desktopAction = async (action) => actionBehavior(action);
+const desktopAction = async (action, options) => action === 'ScreenInfo' ? JSON.stringify({ x: 0, y: 0, width: 1920, height: 1080 }) : actionBehavior(action, options);
 const captureJpeg = async () => frame;
 registerComputerTools({ server, z, desktopAction, fs, os, enabled: true, captureJpeg });
 
@@ -58,6 +59,10 @@ assert.equal(clickFb.changed, true);
 assert.equal(clickFb.verification.status, 'visual_change_detected');
 assert.equal(clickFb.verification.semantic, false);
 assert.equal(clickFb.actionMs >= 0, true);
+let mappedClick = null;
+actionBehavior = async (action, options) => { mappedClick = { action, options }; return 'CLICK_OK'; };
+await fbCall('computer_click', { x: 824, y: 464, coordinateSpace: 'screenshot', button: 'left' });
+assert.deepEqual(mappedClick, { action: 'Click', options: { x: 960, y: 541, button: 'left' } });
 const clickResult = await fbCall('computer_click', { x: 1, y: 2, feedback: true });
 assert.equal(clickResult.content[1]?.mimeType, 'image/jpeg');
 
@@ -86,6 +91,29 @@ assert.equal(statusInfo.lastAction.status, 'failed');
 // Default (feedback=false) keeps the legacy plain-text output.
 actionBehavior = async () => 'CLICK_OK';
 assert.equal((await fbCall('computer_click', { x: 1, y: 2 })).content[0].text, 'CLICK_OK');
+
+// A compound sequence keeps focus and all input actions inside one MCP call.
+const sequenceActions = [];
+actionBehavior = async (action, options) => {
+  sequenceActions.push({ action, options });
+  return action === 'FocusWindow' ? JSON.stringify({ focused: true, maximized: true, processId: options.processId }) : action + '_OK';
+};
+const sequenceResult = text(await fbCall('computer_sequence', { coordinateSpace: 'screenshot', actions: [
+  { action: 'focus', processId: 1234 },
+  { action: 'keypress', keys: '^t' },
+  { action: 'type', text: 'https://chatgpt.com' },
+  { action: 'scroll', x: 100, y: 200, delta: -1 },
+  { action: 'wait', ms: 5 }
+], feedback: false }));
+assert.equal(sequenceResult.status, 'success');
+assert.equal(sequenceResult.completed, 5);
+assert.deepEqual(sequenceActions.map(item => item.action), ['FocusWindow', 'KeyPress', 'TypeText', 'Scroll']);
+assert.equal(sequenceActions[3].options.delta, -1);
+assert.equal(sequenceActions[3].options.x, 117);
+assert.equal(sequenceActions[3].options.y, 233);
+assert.equal(sequenceActions[0].options.processId, 1234);
+assert.equal(sequenceActions[1].options.key, '^t');
+assert.equal(sequenceActions[2].options.text, 'https://chatgpt.com');
 
 // Stop clears feedback state.
 await fbCall('computer_stop');
@@ -121,5 +149,12 @@ assert.equal((await controlCall('computer_start')).isError, true);
 assert.equal(text(await controlCall('computer_return_control')).owner, 'NONE');
 assert.equal(text(await controlCall('computer_start')).active, true);
 assert.equal(text(await controlCall('computer_control_status')).owner, 'AI');
+const geometry = getScreenshotGeometry({ x: 0, y: 0, width: 1920, height: 1080 });
+assert.equal(geometry.imageWidth, 1648);
+assert.equal(geometry.imageHeight, 927);
+assert.deepEqual(screenshotToPhysicalPoint(824, 464, { x: 0, y: 0, width: 1920, height: 1080 }), { x: 960, y: 541 });
+assert.deepEqual(screenshotToPhysicalPoint(0, 0, { x: -1920, y: -120, width: 3840, height: 2160 }), { x: -1920, y: -120 });
+assert.throws(() => screenshotToPhysicalPoint(1648, 0, { width: 1920, height: 1080 }), RangeError);
+console.log('COORDINATE_SCALING', 'PASS');
 console.log('CONTROL_LOGIC', 'PASS');
 console.log('FEEDBACK_LOGIC', 'PASS');

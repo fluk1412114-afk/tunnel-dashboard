@@ -12,6 +12,7 @@ import {createAICollaboration} from './ai-collaboration.mjs';
 import { appendRotatingJsonl } from './remote-mcp-bridge/activity-log.mjs';
 import { createGoogleDriveAuth, openExternalUrl } from './remote-mcp-bridge/google-drive-auth.mjs';
 import {createJsonlRecordReader} from './incremental-jsonl.mjs';
+import { resolveBridgeStatus } from './bridge-readiness.mjs';
 
 const ROOT=path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_VERSION=JSON.parse((await fs.readFile(path.join(ROOT,'package.json'),'utf8')).replace(String.fromCharCode(0xFEFF), '')).version;
@@ -73,7 +74,14 @@ async function applyDashboardSettings(settings){process.env.TUNNEL_DASHBOARD_SER
 function stopTrayController(){if(process.platform!=='win32')return;const target=path.join(ROOT,'scripts','TunnelDashboard-Tray.ps1').replace(/'/g,"''"),command=String.raw`$target=[IO.Path]::GetFullPath('${target}');Get-CimInstance Win32_Process | Where-Object { if($_.Name -ne 'powershell.exe' -or -not $_.CommandLine -or $_.ProcessId -eq $PID){return};$filePos=$_.CommandLine.IndexOf('-File ',[StringComparison]::OrdinalIgnoreCase);$pathPos=$_.CommandLine.IndexOf($target,[StringComparison]::OrdinalIgnoreCase);$filePos -ge 0 -and $pathPos -gt $filePos } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;try{execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{windowsHide:true,stdio:'ignore',timeout:5000});}catch{}}
 async function previewLogArchives(retentionDays=30){const cutoff=Date.now()-retentionDays*86400000,files=[];let allBytes=0,eligibleBytes=0;try{for(const name of await fs.readdir(STORE)){if(!name.startsWith('activity.')||!name.endsWith('.jsonl')||!/^[0-9]{4}/.test(name.slice(9)))continue;const full=path.join(STORE,name),stat=await fs.stat(full).catch(()=>null);if(!stat?.isFile())continue;allBytes+=stat.size;if(stat.mtimeMs<cutoff){eligibleBytes+=stat.size;files.push({name,size:stat.size,modifiedAt:stat.mtime.toISOString()});}}}catch{}return{retentionDays,archiveCount:files.length,deleteCount:files.length,totalBytes:eligibleBytes,totalBytesAllArchives:allBytes,files};}
 async function isSerenaEnabled(){return (await readDashboardSettings()).serenaEnabled;}
-async function readBridgeStatus(){try{const v=JSON.parse(await fs.readFile(BRIDGE_STATUS_FILE,'utf8'));if(!startupId||v.startupId!==startupId||!Number.isInteger(Number(v.bridgePid)))return null;try{process.kill(Number(v.bridgePid),0);}catch{return null;}return v;}catch{return null;}}
+async function readBridgeStatus(){
+  if(!startupId)return null;
+  const [marker,catalog]=await Promise.all([
+    fs.readFile(BRIDGE_STATUS_FILE,'utf8').then(JSON.parse).catch(()=>null),
+    fs.readFile(BRIDGE_TOOLS_FILE,'utf8').then(JSON.parse).catch(()=>null)
+  ]);
+  return resolveBridgeStatus({marker,catalog,startupId,serenaEnabled:await isSerenaEnabled(),pidAlive:pid=>{try{process.kill(pid,0);return true;}catch{return false;}}});
+}
 async function bridgeStatusReady(v){if(!(v?.ready===true&&Number(v.toolsCount)>0))return false;if(await isSerenaEnabled())return Array.isArray(v.upstreams)&&v.upstreams.some(x=>x.name==='Serena'&&x.connected===true&&Number(x.tools)>0);return true;}
 function toolCountSuffix(count,upstreams){const total=Number(count)||0;const serena=Number((upstreams||[]).find(item=>item&&item.name==='Serena')?.tools)||0;return ' (Serena '+serena+' + Bridge '+Math.max(0,total-serena)+')';}
 async function isBridgeReady(){return bridgeStatusReady(await readBridgeStatus());}

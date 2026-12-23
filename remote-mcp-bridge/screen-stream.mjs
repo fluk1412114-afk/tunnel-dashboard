@@ -45,7 +45,7 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
   const baseUrl = `http://${host}:${port}`;
   const tokenFile = process.env.TUNNEL_DASHBOARD_SCREEN_TOKEN ? null : path.join(dataRoot, 'screen-stream-token.txt');
   const subscribers = new Set();
-  const state = { active: false, fps: 5, quality: 60, maxWidth: 1280, framesCaptured: 0, framesSent: 0, framesUnchanged: 0, framesDropped: 0, bytesSent: 0, lastFrameAt: null };
+  const state = { active: false, fps: 8, quality: 60, maxWidth: 1648, framesCaptured: 0, framesSent: 0, framesUnchanged: 0, framesDropped: 0, bytesSent: 0, lastFrameAt: null };
   const lastFrameBytes = () => lastFrame?.length || 0;
   let timer = null;
   let captureChain = Promise.resolve();
@@ -114,9 +114,9 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
 
   function start({ fps, quality, maxWidth } = {}) {
     state.active = true;
-    state.fps = Math.min(15, Math.max(1, fps ?? 5));
+    state.fps = Math.min(15, Math.max(1, fps ?? 8));
     state.quality = Math.min(100, Math.max(20, quality ?? 60));
-    state.maxWidth = Math.min(3840, Math.max(160, maxWidth ?? 1280));
+    state.maxWidth = Math.min(3840, Math.max(160, maxWidth ?? 1648));
     lastHash = null;
     if (subscribers.size > 0) scheduleTick();
     return snapshot();

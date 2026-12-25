@@ -8,6 +8,9 @@ function textResult(value) {
 function errorResult(error) {
   return { isError: true, content: [{ type: 'text', text: String(error?.message || error) }] };
 }
+function isControlCancellation(error) {
+  return /user (?:has taken control|took control)|action cancelled: user took control/i.test(String(error?.message || error));
+}
 
 export function registerComputerTools({ server, z, desktopAction, fs, os, enabled = true, screenStream = null, captureJpeg = null, control = null }) {
   if (!enabled) return { enabled: false };
@@ -22,10 +25,19 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   const stream = () => screenStream || {
     start: () => { throw new Error('Screen stream server is not available. Check Bridge startup logs.'); },
     stop: () => ({ available: false, active: false, subscribers: 0 }),
-    snapshot: () => ({ available: false, active: false, subscribers: 0 })
+    snapshot: () => ({ available: false, active: false, subscribers: 0 }),
+    latest: () => null,
+    refresh: async () => null
   };
+  const remoteVisionInfo = () => ({
+    available: process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP !== '0' && (!process.env.TUNNEL_DASHBOARD_INSTANCE_ID || process.env.TUNNEL_DASHBOARD_INSTANCE_ID === 'legacy'),
+    gatewayPort: Number(process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP_PORT || 38472),
+    statusPath: '/vision/status', latestPath: '/vision/latest', streamPath: '/vision/stream',
+    authentication: 'Claude Connector Bearer token'
+  });
   let session = null;
   let sessionSequence = 0;
+  let originWindow = null;
   const requireSession = () => {
     if (!session?.active) throw new Error('Computer session is not active. Call computer_start first.');
     return session;
@@ -92,7 +104,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       return imageResult({ status: 'success', action: label, ok: true, changed: record.changed, verification: { status: record.changed ? 'visual_change_detected' : 'no_visual_change', method: 'frame_hash', semantic: false }, beforeHash, hash, actionMs, durationMs: record.durationMs, frameBytes: after.length, output: format(output) }, after, true);
     } catch (error) {
       const timedOut = /timed out/i.test(String(error?.message || error));
-      record.status = actionCompleted ? 'verification_failed' : timedOut ? 'timeout' : 'failed';
+      record.status = isControlCancellation(error) ? 'cancelled' : actionCompleted ? 'verification_failed' : timedOut ? 'timeout' : 'failed';
       record.durationMs = Date.now() - startedAt;
       if (feedback) return { isError: true, content: [{ type: 'text', text: JSON.stringify({ status: record.status, action: label, ok: actionCompleted ? true : null, outcome: actionCompleted ? 'executed_unverified' : actionAttempted ? 'unknown' : 'not_executed', error: String(error?.message || error), durationMs: record.durationMs }, null, 2) }] };
       return errorResult(error);
@@ -101,30 +113,66 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   const feedbackParam = { feedback: z.boolean().default(false) };
 
   server.registerTool('computer_start', {
-    description: 'Start an explicit Computer Use session. Required before calling computer control tools.',
+    description: 'Start an explicit Computer Use session. Required before calling computer control tools. Captures the currently foreground application window so it can be restored when the session ends.',
     inputSchema: z.object({}),
     annotations: { destructiveHint: false, openWorldHint: false }
   }, async () => {
     try { controlApi.ensureAiAllowed(); } catch (error) { return errorResult(error); }
     if (session?.active) return textResult({ active: true, sessionId: session.id, startedAt: session.startedAt, alreadyActive: true });
     resetFeedback();
+    originWindow = null;
+    try {
+      const foreground = JSON.parse(await desktopAction('GetForegroundWindow'));
+      if (foreground?.windowHandle && Number(foreground.processId) > 0) originWindow = foreground;
+    } catch { /* A missing origin must not prevent computer control from starting. */ }
+    let browserWindow = { detected: false, maximized: false, skipped: 'foreground_window_not_a_supported_browser' };
+    if (originWindow && /^(msedge|chrome)$/i.test(String(originWindow.processName || ''))) {
+      browserWindow = { detected: true, maximized: false };
+      try {
+        const result = JSON.parse(await desktopAction('MaximizeWindow', originWindow));
+        browserWindow = { detected: true, maximized: result.maximized === true, processId: result.processId, title: result.title };
+      } catch (error) {
+        browserWindow = { detected: true, maximized: false, error: String(error?.message || error) };
+      }
+    }
     session = { id: String(++sessionSequence), active: true, startedAt: new Date().toISOString() };
     controlApi.setSessionActive(true);
-    return textResult({ active: true, sessionId: session.id, startedAt: session.startedAt, owner: controlApi.status().owner });
+    let perception = { active: false, error: null };
+    try { const state = stream().start({ fps: 8, quality: 55, maxWidth: 1280, background: true }); perception = { active: true, fps: state.fps, background: true }; }
+    catch (error) { perception.error = String(error?.message || error); }
+    return textResult({ active: true, sessionId: session.id, startedAt: session.startedAt, owner: controlApi.status().owner, returnToOrigin: Boolean(originWindow), browserWindow, visualPerception: perception });
   });
 
   server.registerTool('computer_stop', {
-    description: 'Stop the active Computer Use session. Further computer actions are rejected until computer_start is called again.',
+    description: 'Stop the active Computer Use session when the task is finished. Further computer actions are rejected until computer_start is called again. Automatically restores the exact application window that was foreground at computer_start, unless the user currently owns desktop control.',
     inputSchema: z.object({}),
     annotations: { destructiveHint: false, openWorldHint: false }
   }, async () => {
     if (!session?.active) return textResult({ active: false, stopped: false });
     const stoppedId = session.id;
+    const returnTarget = originWindow;
+    originWindow = null;
     session = { ...session, active: false, stoppedAt: new Date().toISOString() };
     await stream().stop();
     resetFeedback();
+    let overlayCleared = false;
+    if (controlApi.status().owner !== 'USER') {
+      try { await desktopAction('OverlayClear'); overlayCleared = true; } catch { }
+    }
     controlApi.setSessionActive(false);
-    return textResult({ active: false, stopped: true, sessionId: stoppedId, stoppedAt: session.stoppedAt, owner: controlApi.status().owner });
+    let returnStatus = { attempted: false, restored: false };
+    if (returnTarget && controlApi.status().owner !== 'USER') {
+      returnStatus = { attempted: true, restored: false };
+      try {
+        const restored = JSON.parse(await desktopAction('RestoreWindow', returnTarget));
+        returnStatus = { attempted: true, restored: restored.focused === true, processId: restored.processId, title: restored.title };
+      } catch (error) {
+        returnStatus = { attempted: true, restored: false, error: String(error?.message || error) };
+      }
+    } else if (returnTarget) {
+      returnStatus = { attempted: false, restored: false, skipped: 'user_owns_desktop' };
+    }
+    return textResult({ active: false, stopped: true, sessionId: stoppedId, stoppedAt: session.stoppedAt, owner: controlApi.status().owner, overlayCleared, returnToOrigin: returnStatus });
   });
 
   server.registerTool('computer_status', {
@@ -273,8 +321,9 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     } catch (error) {
       const durationMs = Date.now() - startedAt;
       const message = String(error?.message || error);
-      feedbackState.action = { action: 'computer_sequence', status: /timed out/i.test(message) ? 'timeout' : 'failed', startedAt: new Date(startedAt).toISOString(), durationMs, completed: completed.length };
-      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ status: feedbackState.action.status, action: 'computer_sequence', ok: completed.length > 0 ? null : false, outcome: actionAttempted ? 'partial' : 'not_executed', completed: completed.length, actions: completed, error: message, durationMs }, null, 2) }] };
+      const status = isControlCancellation(error) ? 'cancelled' : /timed out/i.test(message) ? 'timeout' : 'failed';
+      feedbackState.action = { action: 'computer_sequence', status, startedAt: new Date(startedAt).toISOString(), durationMs, completed: completed.length };
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ status, action: 'computer_sequence', ok: completed.length > 0 ? null : false, outcome: actionAttempted ? 'partial' : 'not_executed', completed: completed.length, actions: completed, error: message, durationMs }, null, 2) }] };
     }
   });
 
@@ -334,19 +383,17 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     try {
       requireSession();
       controlApi.ensureAiAllowed();
-      let baselineHash = feedbackState.hash;
-      if (!baselineHash) {
-        const baselineFrame = await grabJpeg(quality, maxWidth);
-        baselineHash = hashFrame(baselineFrame);
-        feedbackState.hash = baselineHash;
-        feedbackState.at = Date.now();
-        feedbackState.frameBytes = baselineFrame.length;
-      }
-      const pollMs = 120;
+      const initialFrame = stream().latest();
+      let baselineHash = initialFrame ? hashFrame(initialFrame.frame) : feedbackState.hash;
+      if (!baselineHash) baselineHash = hashFrame(await grabJpeg(quality, maxWidth));
+      feedbackState.hash = baselineHash;
+      feedbackState.at = Date.now();
+      const pollMs = 60;
       while (Date.now() - startedAt < timeoutMs) {
         const remaining = timeoutMs - (Date.now() - startedAt);
         await new Promise(resolve => setTimeout(resolve, Math.min(pollMs, Math.max(0, remaining))));
-        const frame = await grabJpeg(quality, maxWidth);
+        const cached = stream().latest();
+        const frame = cached && cached.ageMs <= 500 ? cached.frame : await grabJpeg(quality, maxWidth);
         const hash = hashFrame(frame);
         if (hash !== baselineHash) {
           feedbackState.hash = hash;
@@ -372,12 +419,92 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     observation: { hash: feedbackState.hash, at: feedbackState.at ? new Date(feedbackState.at).toISOString() : null, frameBytes: feedbackState.frameBytes }
   }));
 
+  server.registerTool('computer_watch', {
+    description: 'Receive a short burst of live visual frames from the persistent background screen stream in one MCP response. This is a bounded observation window (not an unbounded push subscription). No screenshot polling or stream window is required. User takeover cancels the watch immediately; unchanged frames are omitted.',
+    inputSchema: z.object({
+      durationMs: z.number().int().min(250).max(10000).default(2000),
+      intervalMs: z.number().int().min(66).max(1000).default(200),
+      maxFrames: z.number().int().min(1).max(12).default(6),
+      includeUnchanged: z.boolean().default(false)
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async ({ durationMs, intervalMs, maxFrames, includeUnchanged }) => {
+    const startedAt = Date.now();
+    const content = [];
+    const frames = [];
+    let samplesObserved = 0;
+    let previousHash = null;
+    let lastCapturedAt = null;
+    let status = 'success';
+    let error = null;
+    try {
+      requireSession();
+      controlApi.ensureAiAllowed();
+      const deadline = startedAt + durationMs;
+      while (Date.now() < deadline && frames.length < maxFrames) {
+        requireSession();
+        controlApi.ensureAiAllowed();
+        let latest = stream().latest();
+        if (!latest || latest.ageMs > Math.max(500, intervalMs * 2)) latest = await stream().refresh();
+        if (latest?.frame && Buffer.isBuffer(latest.frame)) {
+          samplesObserved++;
+          const hash = hashFrame(latest.frame);
+          const capturedAt = latest.capturedAt || new Date().toISOString();
+          const isNewCapture = capturedAt !== lastCapturedAt;
+          const changed = previousHash === null ? true : hash !== previousHash;
+          if (isNewCapture && (includeUnchanged || changed || previousHash === null)) {
+            frames.push({ index: frames.length, capturedAt, ageMs: latest.ageMs ?? null, changed, frameBytes: latest.frame.length });
+            content.push({ type: 'image', data: latest.frame.toString('base64'), mimeType: 'image/jpeg' });
+          }
+          if (isNewCapture) {
+            previousHash = hash;
+            lastCapturedAt = capturedAt;
+          }
+        }
+        if (frames.length >= maxFrames || Date.now() >= deadline) break;
+        await new Promise(resolve => setTimeout(resolve, Math.min(intervalMs, Math.max(1, deadline - Date.now()))));
+      }
+      if (!frames.length) status = samplesObserved ? 'no_changes' : 'no_frames';
+    } catch (cause) {
+      error = String(cause?.message || cause);
+      status = isControlCancellation(cause) || /computer session (?:stopped|is not active)/i.test(error) ? 'cancelled' : 'failed';
+    }
+    content.unshift({ type: 'text', text: JSON.stringify({
+      status,
+      source: 'persistent_background_screen_stream',
+      bounded: true,
+      durationMs: Date.now() - startedAt,
+      requestedDurationMs: durationMs,
+      intervalMs,
+      samplesObserved,
+      framesCaptured: frames.length,
+      frames,
+      ...(error ? { error } : {})
+    }, null, 2) });
+    return { content, ...(status === 'failed' ? { isError: true } : {}) };
+  });
+
+  server.registerTool('computer_latest_frame', {
+    description: 'Return the freshest cached background screen frame from the active Computer Use session. No stream window or HTTP polling client is required. Call after actions or whenever fresh visual context is needed.',
+    inputSchema: z.object({ maxAgeMs: z.number().int().min(50).max(10000).default(750) }),
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async ({ maxAgeMs }) => {
+    try {
+      requireSession(); controlApi.ensureAiAllowed();
+      let latest = stream().latest();
+      if (!latest || latest.ageMs > maxAgeMs) latest = await stream().refresh();
+      if (!latest) return textResult({ status: 'warming_up', message: 'Background visual perception is starting. Retry shortly.' });
+      if (latest.ageMs > maxAgeMs) return textResult({ status: 'stale', capturedAt: latest.capturedAt, ageMs: latest.ageMs, maxAgeMs });
+      return imageResult({ status: 'success', capturedAt: latest.capturedAt, ageMs: latest.ageMs, frameBytes: latest.frame.length, source: 'background_latest_frame' }, latest.frame, true);
+    } catch (error) { return errorResult(error); }
+  });
+
   server.registerTool('computer_stream_start', {
-    description: 'Start the live MJPEG screen stream on the local Bearer-authenticated HTTP endpoint. Frames are captured only while a client is connected to streamUrl or polling latestUrl; identical consecutive frames are not resent.',
+    description: 'Start the live MJPEG screen stream. In the Legacy Tunnel, the same feed is also relayed through the authenticated HTTP gateway at /vision/stream and /vision/latest for a trusted HTTPS reverse tunnel; identical consecutive frames are not resent.',
     inputSchema: z.object({ fps: z.number().int().min(1).max(15).default(8), quality: z.number().int().min(20).max(100).default(60), maxWidth: z.number().int().min(320).max(3840).default(DEFAULT_SCREENSHOT_MAX_WIDTH) }),
     annotations: { destructiveHint: false, openWorldHint: false }
   }, async (options) => {
-    try { requireSession(); controlApi.ensureAiAllowed(); return textResult(stream().start(options)); }
+    try { requireSession(); controlApi.ensureAiAllowed(); return textResult({ ...stream().start(options), remoteVision: remoteVisionInfo() }); }
     catch (error) { return errorResult(error); }
   });
 
@@ -395,7 +522,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async () => {
-    try { return textResult({ sessionActive: Boolean(session?.active), ...stream().snapshot() }); }
+    try { return textResult({ sessionActive: Boolean(session?.active), ...stream().snapshot(), remoteVision: remoteVisionInfo() }); }
     catch (error) { return errorResult(error); }
   });
 

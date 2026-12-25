@@ -45,7 +45,7 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
   const baseUrl = `http://${host}:${port}`;
   const tokenFile = process.env.TUNNEL_DASHBOARD_SCREEN_TOKEN ? null : path.join(dataRoot, 'screen-stream-token.txt');
   const subscribers = new Set();
-  const state = { active: false, fps: 8, quality: 60, maxWidth: 1648, framesCaptured: 0, framesSent: 0, framesUnchanged: 0, framesDropped: 0, bytesSent: 0, lastFrameAt: null };
+  const state = { active: false, background: false, fps: 8, targetFps: 8, adaptiveFps: true, slowCaptureStreak: 0, fastCaptureStreak: 0, quality: 60, maxWidth: 1648, framesCaptured: 0, framesSent: 0, framesUnchanged: 0, framesDropped: 0, bytesSent: 0, captureErrors: 0, lastCaptureDurationMs: 0, averageCaptureDurationMs: 0, lastCaptureError: null, lastFrameAt: null, frameSequence: 0 };
   const lastFrameBytes = () => lastFrame?.length || 0;
   let timer = null;
   let captureChain = Promise.resolve();
@@ -66,14 +66,14 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
     if (!subscribers.delete(sub)) return;
     clearTimeout(sub.maxTimer);
     if (!sub.res.writableEnded && !sub.res.destroyed) sub.res.end();
-    if (subscribers.size === 0) stopLoop();
+    if (subscribers.size === 0 && !state.background) stopLoop();
   }
 
   function sendFrame(sub, frame) {
     if (sub.res.writableEnded || sub.res.destroyed) { endSubscriber(sub); return; }
     // Drop frames for slow readers instead of buffering them in memory.
     if (sub.res.writableLength > MAX_SUBSCRIBER_BUFFER) { state.framesDropped++; return; }
-    const header = Buffer.from(`--${BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`);
+    const header = Buffer.from(`--${BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\nX-Frame-Sequence: ${state.frameSequence}\r\nX-Frame-Captured-At: ${state.lastFrameAt || ''}\r\n\r\n`);
     sub.res.write(Buffer.concat([header, frame, Buffer.from('\r\n')]));
     state.framesSent++;
     state.bytesSent += frame.length;
@@ -83,27 +83,63 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
   function captureAndBroadcast() {
     const run = captureChain.then(async () => {
       if (!state.active) return;
-      const frame = await captureJpeg({ quality: state.quality, maxWidth: state.maxWidth });
-      if (!state.active) return;
-      state.framesCaptured++;
-      state.lastFrameAt = new Date().toISOString();
-      lastFrame = frame;
-      const hash = createHash('sha1').update(frame).digest('hex');
-      if (hash === lastHash) { state.framesUnchanged++; return; }
-      lastHash = hash;
-      for (const sub of [...subscribers]) sendFrame(sub, frame);
+      const captureStartedAt = Date.now();
+      try {
+        const frame = await captureJpeg({ quality: state.quality, maxWidth: state.maxWidth });
+        if (!Buffer.isBuffer(frame) || frame.length === 0) throw new Error('Screen capture returned an empty or invalid frame.');
+        if (!state.active) return;
+        state.framesCaptured++;
+        state.frameSequence++;
+        state.lastFrameAt = new Date().toISOString();
+        state.lastCaptureError = null;
+        lastFrame = frame;
+        const hash = createHash('sha1').update(frame).digest('hex');
+        if (hash === lastHash) { state.framesUnchanged++; return; }
+        lastHash = hash;
+        for (const sub of [...subscribers]) sendFrame(sub, frame);
+      } catch (error) {
+        state.captureErrors++;
+        state.lastCaptureError = String(error?.message || error).slice(0, 300);
+        throw error;
+      } finally {
+        state.lastCaptureDurationMs = Date.now() - captureStartedAt;
+        state.averageCaptureDurationMs = state.averageCaptureDurationMs
+          ? Math.round(state.averageCaptureDurationMs * 0.8 + state.lastCaptureDurationMs * 0.2)
+          : state.lastCaptureDurationMs;
+        if (state.adaptiveFps && state.active) {
+          const targetInterval = 1000 / state.fps;
+          if (state.lastCaptureDurationMs > targetInterval * 0.85) {
+            state.slowCaptureStreak++;
+            state.fastCaptureStreak = 0;
+            if (state.slowCaptureStreak >= 3 && state.fps > 2) {
+              state.fps = Math.max(2, state.fps - 1);
+              state.slowCaptureStreak = 0;
+            }
+          } else if (state.lastCaptureDurationMs < targetInterval * 0.45) {
+            state.fastCaptureStreak++;
+            state.slowCaptureStreak = 0;
+            if (state.fastCaptureStreak >= 8 && state.fps < Math.min(12, state.targetFps + 4)) {
+              state.fps++;
+              state.fastCaptureStreak = 0;
+            }
+          } else {
+            state.slowCaptureStreak = 0;
+            state.fastCaptureStreak = 0;
+          }
+        }
+      }
     });
     captureChain = run.catch(error => { process.stderr.write('[remote] Screen stream capture failed: ' + String(error?.message || error) + '\n'); });
     return run;
   }
 
   function scheduleTick(delay) {
-    if (timer || !state.active || subscribers.size === 0) return;
+    if (timer || !state.active || (subscribers.size === 0 && !state.background)) return;
     const interval = Math.max(66, Math.round(1000 / state.fps));
     const startedAt = Date.now();
     timer = setTimeout(async () => {
       timer = null;
-      if (!state.active || subscribers.size === 0) return;
+      if (!state.active || (subscribers.size === 0 && !state.background)) return;
       // Yield the single worker queue to interactive input so stream frames never delay clicks or keys.
       if (isBusy()) { scheduleTick(interval); return; }
       try { await captureAndBroadcast(); } catch { }
@@ -112,18 +148,35 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
     timer.unref?.();
   }
 
-  function start({ fps, quality, maxWidth } = {}) {
+  function start({ fps, quality, maxWidth, background = false, adaptiveFps = true } = {}) {
     state.active = true;
-    state.fps = Math.min(15, Math.max(1, fps ?? 8));
+    state.background = Boolean(background);
+    state.targetFps = Math.min(12, Math.max(2, fps ?? 8));
+    state.fps = state.targetFps;
+    state.adaptiveFps = Boolean(adaptiveFps);
+    state.slowCaptureStreak = 0;
+    state.fastCaptureStreak = 0;
     state.quality = Math.min(100, Math.max(20, quality ?? 60));
     state.maxWidth = Math.min(3840, Math.max(160, maxWidth ?? 1648));
     lastHash = null;
-    if (subscribers.size > 0) scheduleTick();
+    if (subscribers.size > 0 || state.background) scheduleTick();
     return snapshot();
   }
 
+  function latest() {
+    if (!state.active || !lastFrame) return null;
+    return { frame: lastFrame, capturedAt: state.lastFrameAt, ageMs: state.lastFrameAt ? Date.now() - Date.parse(state.lastFrameAt) : null, widthLimit: state.maxWidth, quality: state.quality };
+  }
+
+  async function refresh() {
+    if (!state.active) return null;
+    if (isBusy()) return latest();
+    await captureAndBroadcast();
+    return latest();
+  }
   function stop() {
     state.active = false;
+    state.background = false;
     stopLoop();
     for (const sub of [...subscribers]) endSubscriber(sub);
     lastFrame = null;
@@ -169,7 +222,7 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
             response.end('Screen stream is not active.');
             return;
           }
-          response.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': lastFrame.length, 'cache-control': 'no-store', 'x-frame-at': state.lastFrameAt });
+          response.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': lastFrame.length, 'cache-control': 'no-store', 'x-frame-at': state.lastFrameAt, 'x-frame-sequence': String(state.frameSequence) });
           response.end(lastFrame);
         } catch (error) {
           process.stderr.write('[remote] Screen latest frame failed: ' + String(error?.message || error) + '\n');
@@ -222,5 +275,5 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
     });
   };
 
-  return { start, stop, snapshot, shutdown, baseUrl, tokenPath: tokenFile };
+  return { start, stop, latest, refresh, snapshot, shutdown, baseUrl, token, tokenPath: tokenFile };
 }

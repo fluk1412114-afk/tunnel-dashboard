@@ -45,6 +45,47 @@ assert.equal(text(changed).changed, true);
 assert.notEqual(text(changed).hash, timedOut.baselineHash);
 assert.equal(changed.content[1].mimeType, 'image/jpeg');
 
+// Bounded live watch consumes the persistent background cache and returns changed frames in one MCP response.
+let watchFrame = 0;
+const watchTools = new Map();
+const watchStream = {
+  start: () => ({ active: true, background: true, fps: 8 }),
+  stop: () => ({ active: false }),
+  snapshot: () => ({ active: true, background: true }),
+  latest: () => ({ frame: Buffer.from('watch-' + (++watchFrame)), capturedAt: new Date(Date.now() + watchFrame).toISOString(), ageMs: 0 }),
+  refresh: async () => null
+};
+registerComputerTools({ server: { registerTool(name, config, handler) { watchTools.set(name, handler); } }, z, desktopAction, fs, os, enabled: true, captureJpeg, screenStream: watchStream });
+const watchCall = async (name, args = {}) => watchTools.get(name)(args);
+await watchCall('computer_start');
+const watched = await watchCall('computer_watch', { durationMs: 500, intervalMs: 66, maxFrames: 3 });
+assert.equal(text(watched).status, 'success');
+assert.equal(text(watched).source, 'persistent_background_screen_stream');
+assert.equal(text(watched).framesCaptured, 3);
+assert.equal(watched.content.filter(item => item.type === 'image').length, 3);
+assert.equal(text(await watchCall('computer_stream_status')).background, true);
+await watchCall('computer_stop');
+
+// User takeover interrupts a live watch and preserves any frames already received.
+let watchAllowed = true;
+const interruptedWatchTools = new Map();
+const interruptedWatchStream = { ...watchStream, latest: () => ({ frame: Buffer.from('interrupt-' + Date.now()), capturedAt: new Date().toISOString(), ageMs: 0 }) };
+const watchControl = {
+  status: () => ({ owner: watchAllowed ? 'AI' : 'USER', sessionActive: true }),
+  setSessionActive: () => {},
+  ensureAiAllowed: () => { if (!watchAllowed) throw new Error('User has taken control of the desktop.'); },
+  takeControl: () => ({ owner: 'USER' }), returnControl: () => ({ owner: 'AI' }), emergencyStop: () => ({ owner: 'USER' })
+};
+registerComputerTools({ server: { registerTool(name, config, handler) { interruptedWatchTools.set(name, handler); } }, z, desktopAction, fs, os, enabled: true, captureJpeg, screenStream: interruptedWatchStream, control: watchControl });
+const interruptedWatchCall = async (name, args = {}) => interruptedWatchTools.get(name)(args);
+await interruptedWatchCall('computer_start');
+setTimeout(() => { watchAllowed = false; }, 100);
+const interruptedWatch = await interruptedWatchCall('computer_watch', { durationMs: 1200, intervalMs: 66, maxFrames: 12 });
+assert.equal(text(interruptedWatch).status, 'cancelled');
+assert.ok(text(interruptedWatch).framesCaptured >= 1);
+assert.equal(interruptedWatch.content.filter(item => item.type === 'image').length, text(interruptedWatch).framesCaptured);
+watchAllowed = true;
+
 // Action feedback reports changed pixels.
 let captures = 0;
 const originalCapture = captureJpeg;
@@ -149,6 +190,24 @@ assert.equal((await controlCall('computer_start')).isError, true);
 assert.equal(text(await controlCall('computer_return_control')).owner, 'NONE');
 assert.equal(text(await controlCall('computer_start')).active, true);
 assert.equal(text(await controlCall('computer_control_status')).owner, 'AI');
+
+// A user interrupt during a compound sequence cancels the remainder and is reported distinctly.
+const interruptActions = [];
+actionBehavior = async action => {
+  interruptActions.push(action);
+  if (action === 'Click') owner = 'USER';
+  return 'OK';
+};
+const interrupted = await controlCall('computer_sequence', { coordinateSpace: 'physical', feedback: false, actions: [
+  { action: 'click', x: 10, y: 20, button: 'left' },
+  { action: 'type', text: 'must-not-be-typed' },
+  { action: 'keypress', keys: '{ENTER}' }
+] });
+assert.equal(interrupted.isError, true);
+assert.equal(text(interrupted).status, 'cancelled');
+assert.equal(text(interrupted).completed, 1);
+assert.equal(text(interrupted).outcome, 'partial');
+assert.deepEqual(interruptActions, ['Click']);
 const geometry = getScreenshotGeometry({ x: 0, y: 0, width: 1920, height: 1080 });
 assert.equal(geometry.imageWidth, 1648);
 assert.equal(geometry.imageHeight, 927);

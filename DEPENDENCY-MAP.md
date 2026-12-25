@@ -1,4 +1,4 @@
-﻿# Hybrid Local-First Dependency Map
+# Hybrid Local-First Dependency Map
 
 Updated: 2026-11-20
 Project: `D:\WATIT\Downloads\tunnel-dashboard-main`
@@ -11,7 +11,7 @@ The Tunnel Client is a separate connectivity layer. It is not required for the B
 
 ## Browser path update (2026-11-26)
 
-The browser tools no longer use Playwright-over-CDP on port 9222. `remote-mcp-bridge/edge-browser.mjs` launches an isolated headless Edge persistent context ("Ghost Browser") that never attaches to the user's normal Edge session. The CDP measurement sections below are kept as historical records of the retired design; they are not the current execution path and must not be used to judge Ghost Browser latency.
+Browser automation uses the real desktop through Computer Control; no separate browser process or profile is launched.
 
 ## Per-tool dependency classification
 
@@ -22,7 +22,7 @@ The browser tools no longer use Playwright-over-CDP on port 9222. `remote-mcp-br
 | `write_file`, `create_directory` | Node.js filesystem APIs | Local disk and path guard | Keep Local; preserve overwrite safeguards |
 | `run_powershell` | Bridge spawns `powershell.exe` | Local PowerShell runtime | Keep Local; retain timeout and user-level permissions |
 | `desktop_screenshot`, `desktop_click`, `desktop_scroll`, `desktop_type_text`, `desktop_keypress` | Bridge -> local PowerShell script / Windows desktop | Local interactive session | Keep Local; inherently tied to the active desktop session |
-| `browser_*` (`browser_pairing_info`, `browser_status`, `browser_list_tabs`, `browser_get_page`, `browser_get_elements`, `browser_navigate`, `browser_click`, `browser_type`, `browser_screenshot`; aliases `browser_tabs`, `browser_fill`) | Bridge -> Playwright Core -> isolated headless Edge ("Ghost Browser") | Local persistent profile at `%APPDATA%\TunnelDashboard\ghost-browser-profile`; no CDP endpoint, extension, or user-profile attachment | Keep Local; never attach to the user's normal Edge profile |
+| computer_* (desktop and stream) | Bridge -> persistent Windows desktop worker -> active user desktop/browser | Protected by Control Owner and physical-input guard | Primary browser automation path |
 | `serena__*` (34 tools in inspected runtime) | Bridge -> Serena executable -> MCP stdio -> proxied tool | Local Serena executable, project context and Serena runtime | Keep as Local child-process dependency; proxy boundary adds a small local hop |
 | `upstream_status` | Bridge reads in-memory connection status | Local Bridge state | Keep Local |
 | Tunnel Client | Dashboard launches/monitors tunnel client | External tunnel service/network | Keep only for remote access; don't put local filesystem/desktop calls through it |
@@ -122,7 +122,7 @@ The grouping is derived from existing Bridge usage records. No new network probe
 ## Next optimization candidates
 
 1. Reduce PowerShell process-launch overhead for repeated lightweight local queries, only after identifying safe commands to batch or replace with Node APIs.
-2. Superseded: the CDP path and its `browser_status` cache were replaced by the isolated Ghost Browser. Current browser hardening work belongs in `remote-mcp-bridge/edge-browser.mjs`.
+2. Browser automation uses the shared Computer Control desktop session and screen stream.
 3. Investigate logged error outcomes separately before changing any retry behavior.
 4. Add controlled repeated samples for representative read-only tools and report median/P95; avoid using one-off calls as performance claims.
 5. Keep Serena local stdio. Only split or lazy-load Serena if startup profiling proves it materially delays Bridge readiness; do not replace it with a remote endpoint by default.

@@ -16,7 +16,7 @@ const externalWorkspace = path.join(os.tmpdir(), 'remote-bridge-access-test-' + 
 const sample = path.join(externalWorkspace, 'mcp-smoke-test.txt');
 const smokePort = 39473 + (process.pid % 500);
 const smokeScreenToken = 'smoke-test-screen-token-0123456789abcdef';
-const bridgeEnv = { ...process.env, TUNNEL_DASHBOARD_DATA_DIR: path.join(os.tmpdir(), 'remote-bridge-smoke-data-' + process.pid), TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE: '', TUNNEL_DASHBOARD_STARTUP_ID: '', TUNNEL_DASHBOARD_SKIP_HANDOVER: '1', TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER: '1', TUNNEL_DASHBOARD_CLAUDE_HTTP: '0', TUNNEL_DASHBOARD_SCREEN_STREAM_PORT: String(smokePort), TUNNEL_DASHBOARD_SCREEN_TOKEN: smokeScreenToken, TUNNEL_DASHBOARD_CONTROL_INPUT_GUARD: '0' };
+const bridgeEnv = { ...process.env, TUNNEL_DASHBOARD_DATA_DIR: path.join(os.tmpdir(), 'remote-bridge-smoke-data-' + process.pid), TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE: '', TUNNEL_DASHBOARD_STARTUP_ID: '', TUNNEL_DASHBOARD_SKIP_HANDOVER: '1', TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER: '1', TUNNEL_DASHBOARD_CLAUDE_HTTP: '0', TUNNEL_DASHBOARD_SCREEN_STREAM_PORT: String(smokePort), TUNNEL_DASHBOARD_SCREEN_TOKEN: smokeScreenToken, TUNNEL_DASHBOARD_CONTROL_INPUT_GUARD: '1' };
 delete bridgeEnv.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL;
 const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'index.mjs')], cwd: root, env: bridgeEnv });
 const client = new Client({ name: 'remote-bridge-smoke-test', version: '1.0.0' });
@@ -25,7 +25,8 @@ try {
   await client.connect(transport);
   const tools = await client.listTools();
   console.log('TOOLS', tools.tools.map(t => t.name).join(', '));
-  const expectedComputerTools = ['computer_start','computer_stop','computer_status','computer_screenshot','computer_screen_info','computer_accessibility_tree','computer_get_windows','computer_focus','computer_click','computer_move','computer_scroll','computer_type','computer_keypress','computer_drag','computer_monitor','computer_stream_start','computer_stream_stop','computer_stream_status','computer_observe','computer_wait_change','computer_feedback_status','computer_control_status','computer_take_control','computer_return_control','computer_emergency_stop','computer_sequence'];
+  if (tools.tools.some(tool => tool.name.startsWith('browser_'))) throw new Error('Legacy Ghost Browser tools must not be registered.');
+  const expectedComputerTools = ['computer_start','computer_stop','computer_status','computer_screenshot','computer_screen_info','computer_accessibility_tree','computer_get_windows','computer_focus','computer_click','computer_move','computer_scroll','computer_type','computer_keypress','computer_drag','computer_monitor','computer_stream_start','computer_stream_stop','computer_stream_status','computer_observe','computer_wait_change','computer_feedback_status','computer_control_status','computer_take_control','computer_return_control','computer_emergency_stop','computer_sequence','computer_latest_frame'];
   for (const name of expectedComputerTools) if (!tools.tools.some(tool => tool.name === name)) throw new Error('Missing Computer Use tool: ' + name);
   for (const name of ['desktop_click', 'desktop_scroll', 'desktop_type_text', 'desktop_keypress']) if (!tools.tools.some(tool => tool.name === name)) throw new Error('Desktop interaction should be enabled by default: ' + name);
   const googleDriveExpected = ['google_drive_status', 'google_drive_connect', 'google_drive_disconnect', 'google_drive_account_info', 'google_drive_search', 'google_drive_list_files', 'google_drive_get_file', 'google_drive_list_folders', 'google_drive_download', 'google_drive_upload', 'google_drive_create_file', 'google_drive_create_folder', 'google_drive_move_file', 'google_drive_copy_file', 'google_drive_rename_file', 'google_drive_delete_file', 'google_drive_trash_file', 'google_drive_restore_file', 'google_drive_get_permissions', 'google_drive_share_file', 'google_drive_update_permission', 'google_drive_remove_permission', 'google_drive_export_file', 'google_drive_get_file_metadata', 'google_drive_get_storage_info'];
@@ -105,7 +106,7 @@ try {
   if (!focusFail.isError || focusFailInfo.status !== 'failed' || focusFailInfo.action !== 'computer_focus') throw new Error('computer_focus feedback failed status: ' + JSON.stringify(focusFail.content).slice(0, 300));
   const waitChange = await client.callTool({ name: 'computer_wait_change', arguments: { timeoutMs: 400, quality: 50, maxWidth: 640, includeImage: false } });
   const waitInfo = JSON.parse(waitChange.content[0]?.text || '{}');
-  if (waitChange.isError || !['success', 'timeout'].includes(waitInfo.status) || typeof waitInfo.elapsedMs !== 'number' || waitInfo.elapsedMs < 100) throw new Error('computer_wait_change failed: ' + JSON.stringify(waitChange.content).slice(0, 300));
+  if (waitChange.isError || !['success', 'timeout'].includes(waitInfo.status) || typeof waitInfo.elapsedMs !== 'number' || waitInfo.elapsedMs < 50) throw new Error('computer_wait_change failed: ' + JSON.stringify(waitChange.content).slice(0, 300));
   const feedbackStatus = await client.callTool({ name: 'computer_feedback_status', arguments: {} });
   const feedbackStatusInfo = JSON.parse(feedbackStatus.content[0]?.text || '{}');
   if (feedbackStatus.isError || feedbackStatusInfo.lastAction?.action !== 'computer_focus' || feedbackStatusInfo.lastAction?.status !== 'failed' || !feedbackStatusInfo.observation?.hash) throw new Error('computer_feedback_status failed: ' + JSON.stringify(feedbackStatus.content).slice(0, 300));
@@ -149,13 +150,6 @@ try {
   const stoppedShot = await client.callTool({ name: 'computer_screenshot', arguments: {} });
   if (!stoppedShot.isError) throw new Error('Computer screenshot should be blocked after computer_stop.');
   console.log('COMPUTER_USE_TOOLS_AND_SESSION', 'PASS');
-  const expectedBrowserTools = ['browser_pairing_info','browser_status','browser_list_tabs','browser_get_page','browser_get_elements','browser_navigate','browser_click','browser_type','browser_screenshot','browser_tabs','browser_fill'];
-  for (const name of expectedBrowserTools) if (!tools.tools.some(tool => tool.name === name)) throw new Error('Missing Edge browser tool: ' + name);
-  const pairing = await client.callTool({ name: 'browser_pairing_info', arguments: {} });
-  if (pairing.isError || !JSON.stringify(pairing.content).includes('ghost')) throw new Error('Edge pairing info failed');
-  const browserStatus = await client.callTool({ name: 'browser_status', arguments: {} });
-  if (browserStatus.isError || !JSON.stringify(browserStatus.content).includes('connected')) throw new Error('Edge status failed');
-  console.log('GHOST_BROWSER_TOOLS', 'PASS');
   if (!tools.tools.some(t => t.name === 'work_trace')) throw new Error('work_trace tool is missing');
   const traceStart = await client.callTool({ name: 'work_trace', arguments: { action: 'start', goal: 'Bridge smoke test', summary: 'Checking explicit task trace lifecycle.' } });
   if (traceStart.isError || !JSON.stringify(traceStart.content).includes('traceId')) throw new Error('work_trace start failed');

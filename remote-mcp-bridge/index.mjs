@@ -9,7 +9,6 @@ import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { appendRotatingJsonl } from './activity-log.mjs';
-import { registerEdgeBrowserTools } from './edge-browser.mjs';
 import { registerUpstreamTools, closeUpstreams, getUpstreamStatuses } from './upstreams.mjs';
 import { startClaudeHttpGateway } from './claude-http.mjs';
 import { registerSkillsTools } from './skills.mjs';
@@ -238,7 +237,7 @@ const activeDesktopActions = new Set();
 const pendingDesktop = new Map();
 const ignorePhysicalInput = process.env.TUNNEL_DASHBOARD_CONTROL_INPUT_GUARD === '0';
 const USER_CONTROL_ERROR = 'User has taken control of the desktop. AI desktop actions are blocked until control is returned.';
-const controlState = { owner: 'NONE', generation: 0, changedAt: null, reason: '', lastUserInputAt: null, sessionActive: false, guardActive: false, ignoreInputUntil: 0 };
+const controlState = { owner: 'NONE', generation: 0, changedAt: null, reason: '', lastUserInputAt: null, sessionActive: false, guardActive: false, hotkeysActive: false, ignoreInputUntil: 0 };
 function stopStreamForControl() { try { if (screenStream) screenStream.stop(); } catch { } }
 function cancelPendingDesktop(reason) { for (const reject of pendingDesktop.values()) { try { reject(new Error(reason)); } catch { } } pendingDesktop.clear(); }
 function takeControl(reason) {
@@ -249,6 +248,12 @@ function takeControl(reason) {
   }
   controlState.owner = 'USER';
   cancelPendingDesktop('Action cancelled: user took control of the desktop.');
+  // Abort the in-flight STA worker as well as rejecting queued callers. Generation checks
+  // prevent queued work from starting after control is returned.
+  void stopDesktopWorker().catch(() => {}).finally(() => {
+    // Keep a fresh idle hook host alive so Ctrl+Alt+R can still return control.
+    if (controlState.owner === 'USER') { try { startDesktopWorker(); } catch { } }
+  });
   stopStreamForControl();
   return controlApi.status();
 }
@@ -259,6 +264,9 @@ function returnControl(reason) {
   controlState.reason = reason;
   // Ignore physical input briefly so the hand leaving the hotkey does not re-trigger take-control.
   controlState.ignoreInputUntil = Date.now() + 800;
+  if (controlState.sessionActive && screenStream) {
+    try { screenStream.start({ fps: 8, quality: 55, maxWidth: 1280, background: true }); } catch { }
+  }
   return controlApi.status();
 }
 const controlApi = {
@@ -279,7 +287,7 @@ const controlApi = {
   ensureAiAllowed: () => { if (controlState.owner === 'USER') throw new Error(USER_CONTROL_ERROR); }
 };
 function handleDesktopWorkerEvent(event) {
-  if (event.event === 'controlGuard') { controlState.guardActive = Boolean(event.active) && Boolean(event.hotkeys); return; }
+  if (event.event === 'controlGuard') { controlState.guardActive = Boolean(event.active); controlState.hotkeysActive = Boolean(event.hotkeys); return; }
   if (event.event === 'userInput') {
     controlState.lastUserInputAt = new Date().toISOString();
     if (!ignorePhysicalInput && controlState.owner === 'AI' && Date.now() >= controlState.ignoreInputUntil) takeControl('userInput:' + String(event.kind || 'input'));
@@ -347,9 +355,30 @@ async function stopDesktopWorker(worker = desktopWorker) {
   worker.pending = null;
   if (pending) { clearTimeout(pending.timer); pending.reject(new Error('Desktop worker stopped.')); }
   const pid = worker.child.pid;
+  if (pid && worker.child.exitCode === null && process.env.TUNNEL_DASHBOARD_MOUSE_OVERLAY !== '0') {
+    // Clear the virtual pointer and balance ShowCursor before terminating the STA process.
+    // ProcessExit is not guaranteed to run when Windows terminates a process tree.
+    const cleanupId = String(++desktopWorkerSequence);
+    await new Promise(resolve => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (worker.pending?.id === cleanupId) {
+          clearTimeout(worker.pending.timer);
+          worker.pending = null;
+        }
+        resolve();
+      };
+      const timer = setTimeout(finish, 500);
+      worker.pending = { id: cleanupId, resolve: finish, reject: finish, timer };
+      try {
+        worker.child.stdin.write(JSON.stringify({ id: cleanupId, action: 'OverlayClear', options: {} }) + '\n', 'utf8', error => { if (error) finish(); });
+      } catch { finish(); }
+    });
+  }
   if (pid && worker.child.exitCode === null) await stopSpawnedProcessTree(pid, worker.spawnedAt);
-}
-async function runDesktopAction(action, options) {
+}async function runDesktopAction(action, options) {
   const worker = startDesktopWorker();
   if (worker.closed || worker.child.exitCode !== null) throw new Error('Desktop worker is not running.');
   const id = String(++desktopWorkerSequence);
@@ -436,7 +465,8 @@ let screenStream = null;
 const screenStreamApi = {
   start: options => { if (!screenStream) throw new Error('Screen stream server is not available. Check Bridge startup logs.'); return screenStream.start(options); },
   stop: () => (screenStream ? screenStream.stop() : { available: false, active: false, subscribers: 0 }),
-  snapshot: () => (screenStream ? { available: true, ...screenStream.snapshot() } : { available: false, active: false, subscribers: 0 })
+  snapshot: () => (screenStream ? { available: true, ...screenStream.snapshot() } : { available: false, active: false, subscribers: 0 }),
+  latest: () => (screenStream ? screenStream.latest() : null)
 };
 registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0', screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi });
 // Prewarm the persistent worker so the first desktop command does not pay the PowerShell startup cost.
@@ -448,7 +478,6 @@ let handoverServer = null;
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 let shutdownPromise = null;
-let browserShutdown = async () => {};
 let claudeHttpShutdown = async () => {};
 let screenStreamShutdown = async () => {};
 let googleDriveShutdown = () => {};
@@ -475,8 +504,6 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
     catch (error) { process.stderr.write('[remote] Screen stream shutdown warning: ' + error.message + '\\n'); }
     try { googleDriveShutdown(); }
     catch (error) { process.stderr.write('[remote] Google Drive shutdown warning: ' + error.message + '\\n'); }
-    try { await browserShutdown(); }
-    catch (error) { process.stderr.write('[remote] Ghost Browser shutdown warning: ' + error.message + '\\n'); }
     try { await closeUpstreams(); }
     catch (error) { process.stderr.write('[remote] Upstream shutdown warning: ' + error.message + '\n'); }
     try { await server.close(); }
@@ -610,7 +637,6 @@ if (previousBridge.status === 'released') {
 } else if (!['not-running', 'skipped-for-test'].includes(previousBridge.status)) {
   process.stderr.write('[remote] Previous Bridge handover: ' + JSON.stringify(previousBridge) + '\\n');
 }
-browserShutdown = await registerEdgeBrowserTools(server, DATA_ROOT, { listen: process.env.TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER !== '1' });
 if (process.env.TUNNEL_DASHBOARD_SKIP_HANDOVER !== '1') await startHandoverServer();
 const onMcpInputClosed = () => { void shutdownBridge('MCP stdin closed'); };
 if (process.stdin.readableEnded || process.stdin.destroyed) setImmediate(onMcpInputClosed);
@@ -622,7 +648,7 @@ process.once('SIGINT', () => { void shutdownBridge('SIGINT'); });
 process.once('SIGTERM', () => { void shutdownBridge('SIGTERM'); });
 const transport = new StdioServerTransport();
 await server.connect(transport);
-claudeHttpShutdown = await startClaudeHttpGateway({ toolDefinitions, dataRoot: DATA_ROOT });
+claudeHttpShutdown = await startClaudeHttpGateway({ toolDefinitions, dataRoot: DATA_ROOT, getScreenStream: () => screenStream });
 if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0' && process.env.TUNNEL_DASHBOARD_SCREEN_STREAM !== '0') {
   try {
     screenStream = await startScreenStream({ dataRoot: DATA_ROOT, captureJpeg: captureJpegFrame, isBusy: () => interactiveActions > 0 || feedbackCaptures > 0 });
@@ -648,7 +674,7 @@ if (startupStatusFile && startupId) {
   const upstreams = getUpstreamStatuses();
   const serenaEnabled = process.env.TUNNEL_DASHBOARD_SERENA_ENABLED !== '0';
   const serena = upstreams.find(item => item.name === 'Serena');
-  // toolDefinitions holds every tool this Bridge registered: native, Skills, Tasks, Ghost Browser and proxied Serena.
+  // toolDefinitions holds every tool this Bridge registered: native, Skills, Tasks and proxied Serena.
   // Readiness still requires a connected Serena upstream below; the published count must not drop the non-Serena tools.
   const toolsCount = toolDefinitions.length;
   const ready = serenaEnabled ? Boolean(serena?.connected && Number(serena.tools) > 0 && toolsCount > 0) : toolDefinitions.length > 0;

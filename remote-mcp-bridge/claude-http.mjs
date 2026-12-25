@@ -47,7 +47,7 @@ async function loadToken(dataRoot) {
   }
 }
 
-export async function startClaudeHttpGateway({ toolDefinitions, dataRoot }) {
+export async function startClaudeHttpGateway({ toolDefinitions, dataRoot, getScreenStream = () => null }) {
   if (process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP === '0' || (process.env.TUNNEL_DASHBOARD_INSTANCE_ID && process.env.TUNNEL_DASHBOARD_INSTANCE_ID !== 'legacy')) return async () => {};
 
   const host = process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP_HOST || '127.0.0.1';
@@ -87,6 +87,67 @@ export async function startClaudeHttpGateway({ toolDefinitions, dataRoot }) {
       if (url.pathname === '/health' && request.method === 'GET') {
         response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         response.end(JSON.stringify({ status: 'ok', service: 'remote-mcp-bridge', transport: 'streamable-http' }));
+        return;
+      }
+      if (['/vision/status', '/vision/stream', '/vision/latest'].includes(url.pathname)) {
+        if (!isAuthorized(request, token)) {
+          response.writeHead(401, { 'www-authenticate': 'Bearer', 'cache-control': 'no-store' });
+          response.end('Unauthorized');
+          return;
+        }
+        if (request.method !== 'GET') {
+          response.writeHead(405, { allow: 'GET', 'cache-control': 'no-store' });
+          response.end('Method not allowed');
+          return;
+        }
+        const screen = getScreenStream();
+        const snapshot = screen?.snapshot?.() || { active: false, available: false };
+        if (url.pathname === '/vision/status') {
+          response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify({ available: Boolean(screen), ...snapshot, transport: 'authenticated-http-mjpeg' }));
+          return;
+        }
+        if (!screen?.baseUrl || !screen?.token || !snapshot.active) {
+          response.writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify({ status: 'inactive', message: 'Start Computer Use and computer_stream_start before opening Remote Vision.' }));
+          return;
+        }
+        const upstreamPath = url.pathname === '/vision/stream' ? '/screen/stream' : '/screen/latest';
+        const controller = new AbortController();
+        const abortUpstream = () => controller.abort();
+        response.once('close', abortUpstream);
+        response.once('finish', () => response.removeListener('close', abortUpstream));
+        try {
+          const upstream = await fetch(screen.baseUrl + upstreamPath, {
+            headers: { authorization: `Bearer ${screen.token}` },
+            signal: controller.signal
+          });
+          if (!upstream.ok) {
+            const message = await upstream.text();
+            response.writeHead(upstream.status, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+            response.end(message.slice(0, 500));
+            return;
+          }
+          const headers = { 'cache-control': 'no-store' };
+          for (const name of ['content-type', 'content-length', 'x-frame-at', 'x-frame-sequence']) {
+            const value = upstream.headers.get(name);
+            if (value) headers[name] = value;
+          }
+          response.writeHead(upstream.status, headers);
+          if (!upstream.body) response.end();
+          else {
+            const body = Readable.fromWeb(upstream.body);
+            body.once('error', error => { if (!response.destroyed) response.destroy(error); });
+            body.pipe(response);
+          }
+        } catch (error) {
+          response.removeListener('close', abortUpstream);
+          if (!response.headersSent) {
+            response.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+            response.end('Remote Vision upstream is unavailable.');
+          } else if (!response.destroyed) response.destroy(error);
+          if (error?.name !== 'AbortError') process.stderr.write('[remote] Vision proxy failed: ' + String(error?.message || error) + '\\n');
+        }
         return;
       }
       if (url.pathname !== '/mcp') {

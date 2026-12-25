@@ -125,3 +125,26 @@ test('deletes a stopped managed Tunnel, removes its credential, and archives its
     assert.equal(await fs.readFile(path.join(store,'tunnel-archive',item.id,'tunnel-client.log'),'utf8'),'keep this log');
   }finally{await fs.rm(root,{recursive:true,force:true});}
 });
+
+test('persists Multi-Tunnel reconnect progress across manager instances', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'td-multi-dur-'));
+  try {
+    const store = path.join(root, 'store'), local = path.join(root, 'local');
+    const opts = { store, localStore: local, legacyProfile: path.join(root, 'remote-mcp.yaml'), legacyCredential: path.join(root, 'legacy.dpapi'), tunnelExe: path.join(root, 'tunnel-client.exe'), bridgeCommand: 'node bridge', project: root, serenaExe: path.join(root, 'serena.exe'), probePort: async () => false };
+    const m1 = createTunnelManager(opts);
+    const item = await m1.create({ name: 'Dur', tunnelId: 'tunnel_dur12345', apiKey: 'test-api-key-not-real-123456789' });
+    await m1.update(item.id, { autoReconnect: true });
+    for (let i = 0; i < 3; i++) await m1.monitor();
+    const reg1 = JSON.parse(await fs.readFile(path.join(store, 'multi-tunnel', 'registry.json'), 'utf8'));
+    const before = reg1.instances.find(value => value.id === item.id);
+    assert.ok((before.reconnectAttempts || 0) >= 1);
+    const m2 = createTunnelManager(opts);
+    await m2.monitor();
+    const reg2 = JSON.parse(await fs.readFile(path.join(store, 'multi-tunnel', 'registry.json'), 'utf8'));
+    const after = reg2.instances.find(value => value.id === item.id);
+    assert.equal(after.reconnectAttempts, before.reconnectAttempts);
+    assert.ok((after.reconnectNextAt || 0) > 0);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

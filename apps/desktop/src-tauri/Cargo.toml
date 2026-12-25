@@ -1,6 +1,6 @@
 [package]
 name = "tunnel-dashboard"
-version = "1.0.0"
+version = "0.5.5"
 description = "Tunnel Dashboard Windows desktop application"
 authors = ["Tunnel Dashboard Contributors"]
 edition = "2021"

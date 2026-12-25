@@ -39,8 +39,26 @@ if (-not $cargoMatch.Success -or $versions.Count -ne 1) {
 }
 
 Write-Host 'Building and validating the portable backend package...'
-$portableOutput = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BuildPortable 2>&1
-$portableExit = $LASTEXITCODE
+$portableStdoutLog = Join-Path $env:TEMP "portable-stdout-$Stamp.log"
+$portableStderrLog = Join-Path $env:TEMP "portable-stderr-$Stamp.log"
+if (Test-Path $portableStdoutLog) { Remove-Item -LiteralPath $portableStdoutLog -Force -ErrorAction SilentlyContinue }
+if (Test-Path $portableStderrLog) { Remove-Item -LiteralPath $portableStderrLog -Force -ErrorAction SilentlyContinue }
+$previousErrorActionPreference = $ErrorActionPreference
+try {
+    # Separate stdout and stderr so native messages cannot become terminating errors.
+    $ErrorActionPreference = 'Continue'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BuildPortable 1> $portableStdoutLog 2> $portableStderrLog
+    $portableExit = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $previousErrorActionPreference
+}
+Write-Host "Portable backend build exit code: $portableExit"
+$portableOutput = @()
+if (Test-Path $portableStdoutLog) { $portableOutput += Get-Content -LiteralPath $portableStdoutLog }
+if (Test-Path $portableStderrLog) {
+    $stderrLines = Get-Content -LiteralPath $portableStderrLog -ErrorAction SilentlyContinue
+    foreach ($line in $stderrLines) { Write-Host "portable stderr: $line" }
+}
 $portableOutput | ForEach-Object { Write-Host $_ }
 if ($portableExit -ne 0) { throw "Portable backend build failed with exit code $portableExit." }
 
@@ -74,6 +92,11 @@ Copy-Item -LiteralPath (Join-Path $portableStage 'multi-tunnel.mjs') -Destinatio
 Copy-Item -LiteralPath (Join-Path $portableStage 'claude-bridge-supervisor.mjs') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'ai-collaboration.mjs') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'incremental-jsonl.mjs') -Destination $tempResource
+$scriptsResource = Join-Path $tempResource 'scripts'
+New-Item -ItemType Directory -Force -Path $scriptsResource | Out-Null
+Copy-Item -LiteralPath (Join-Path $portableStage 'scripts\TunnelDashboard-Tray.ps1') -Destination $scriptsResource
+$trayIconSource = Join-Path $portableStage 'scripts\TunnelDashboard.ico'
+if (Test-Path -LiteralPath $trayIconSource) { Copy-Item -LiteralPath $trayIconSource -Destination $scriptsResource }
 $runtimeResource = Join-Path $tempResource 'runtime'
 $bridgeResource = Join-Path $tempResource 'remote-mcp-bridge'
 New-Item -ItemType Directory -Force -Path $runtimeResource,$bridgeResource | Out-Null
@@ -117,16 +140,21 @@ try {
         $ErrorActionPreference = $previousErrorActionPreference
     }
     if ($npmCiExit -ne 0) { throw "Desktop npm ci failed with exit code $npmCiExit." }
+    $ErrorActionPreference = 'Continue'
     & $npm run tauri -- icon td-icon.svg --output src-tauri/icons
-    if ($LASTEXITCODE -ne 0) { throw "Desktop icon generation failed with exit code $LASTEXITCODE." }
+    $iconExit = $LASTEXITCODE
     & $npm run build
-    if ($LASTEXITCODE -ne 0) { throw "Desktop frontend build failed with exit code $LASTEXITCODE." }
+    $frontendExit = $LASTEXITCODE
     $tauriBuildArgs = @('run','tauri','--','build')
     if ($Bundles.Count -gt 0) {
         $tauriBuildArgs += @('--bundles', ($Bundles -join ','))
     }
     & $npm @tauriBuildArgs
-    if ($LASTEXITCODE -ne 0) { throw "Tauri installer build failed with exit code $LASTEXITCODE." }
+    $tauriExit = $LASTEXITCODE
+    $ErrorActionPreference = $previousErrorActionPreference
+    if ($iconExit -ne 0) { throw "Desktop icon generation failed with exit code $iconExit." }
+    if ($frontendExit -ne 0) { throw "Desktop frontend build failed with exit code $frontendExit." }
+    if ($tauriExit -ne 0) { throw "Tauri installer build failed with exit code $tauriExit." }
 } finally {
     Pop-Location
 }

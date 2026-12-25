@@ -109,11 +109,25 @@ try {
     if (-not (Test-Path (Join-Path $stagedBridge 'package-lock.json'))) {
         throw 'Bridge package-lock.json is missing; cannot install reproducible dependencies.'
     }
-    & $npmCmd ls --prefix $stagedBridge --depth=0 *> $null
-    if ($LASTEXITCODE -ne 0) {
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $npmCmd ls --prefix $stagedBridge --depth=0 *> $null
+        $npmLsExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($npmLsExit -ne 0) {
         Write-Host 'Bridge dependencies are missing or incomplete; repairing staged dependencies with npm ci...'
-        & $npmCmd ci --prefix $stagedBridge --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE" }
+        $previousErrorActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & $npmCmd ci --prefix $stagedBridge --no-audit --no-fund
+            $npmCiExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
+        if ($npmCiExit -ne 0) { throw "npm ci failed with exit code $npmCiExit" }
     } else {
         Write-Host 'Bridge direct dependencies passed npm ls validation.'
     }
@@ -138,8 +152,28 @@ try {
     $tarPath = if (Test-Path $systemTar) { $systemTar } else { (Get-Command tar.exe -ErrorAction SilentlyContinue).Source }
     if (-not $tarPath) { throw 'Windows tar.exe is required to create the portable ZIP package.' }
     Write-Host 'Creating ZIP archive (single pass)...'
-    & $tarPath -a -c -f $partialZip -C $PackageDir .
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $partialZip)) { throw "ZIP creation failed with exit code $LASTEXITCODE" }
+    $tarStdoutLog = Join-Path $BuildRoot "tar-stdout-$BuildStamp.log"
+    $tarStderrLog = Join-Path $BuildRoot "tar-stderr-$BuildStamp.log"
+    if (Test-Path $tarStdoutLog) { Remove-Item -LiteralPath $tarStdoutLog -Force -ErrorAction SilentlyContinue }
+    if (Test-Path $tarStderrLog) { Remove-Item -LiteralPath $tarStderrLog -Force -ErrorAction SilentlyContinue }
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        # tar.exe writes progress and harmless messages to stderr; capture streams separately
+        # and decide success by exit code, not by stderr text.
+        $ErrorActionPreference = 'Continue'
+        & $tarPath -a -c -f $partialZip -C $PackageDir . 1> $tarStdoutLog 2> $tarStderrLog
+        $tarExit = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    Write-Host "tar.exe exit code: $tarExit"
+    if (Test-Path $tarStdoutLog) {
+        Get-Content -LiteralPath $tarStdoutLog -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "tar stdout: $_" }
+    }
+    if (Test-Path $tarStderrLog) {
+        Get-Content -LiteralPath $tarStderrLog -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "tar stderr: $_" }
+    }
+    if ($tarExit -ne 0 -or -not (Test-Path $partialZip)) { throw "ZIP creation failed with exit code $tarExit" }
 
     Write-Host 'Verifying ZIP integrity and checking for secrets...'
     $zip = [IO.Compression.ZipFile]::OpenRead($partialZip)

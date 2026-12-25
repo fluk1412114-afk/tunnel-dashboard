@@ -196,6 +196,20 @@ export function createTunnelManager(options){
   async function setReconnectPreference(id,enabled,extra={}){
     await withRegistryLock(async()=>{const registry=await readRegistry();registry.instances=registry.instances.map(item=>item.id===id?{...item,autoReconnect:enabled,...extra}:item);await saveRegistry(registry);});
   }
+  async function persistReconnectState(id){
+    const retry=reconnectState.get(id);
+    const hf=healthFailures.get(id)||0;
+    await withRegistryLock(async()=>{
+      const registry=await readRegistry();
+      registry.instances=registry.instances.map(item=>item.id===id?{...item,
+        reconnectAttempts:retry?retry.attempts:0,
+        reconnectNextAt:retry?retry.nextAt:0,
+        healthFailures:hf,
+        ...(retry&&retry.lastError!==undefined?{lastError:retry.lastError}:{})
+      }:item);
+      await saveRegistry(registry);
+    });
+  }
   async function verifyManagedProcess(pid,id){
     const quote=value=>String(value).replaceAll("'","''");
     const script="$p=Get-CimInstance Win32_Process -Filter 'ProcessId="+Number(pid)+"' -ErrorAction SilentlyContinue; if($p -and $p.ExecutablePath -ieq '"+quote(tunnelExe)+"' -and $p.CommandLine.Contains('"+quote(profileFile(id))+"')){'MATCH'}else{'NO_MATCH'}";
@@ -258,8 +272,10 @@ export function createTunnelManager(options){
       child.unref();
       const updated={...instance,startupId,autoReconnect:true};delete updated.lastError;
       await withRegistryLock(async()=>{const registry=await readRegistry();registry.instances=registry.instances.map(item=>item.id===id?updated:item);await saveRegistry(registry);});
-      try{await waitForReady(updated,90000,processState);}catch(error){const log=await fs.readFile(logFile(id),'utf8').catch(()=> '');if(isAuthOrRateLimitFailure(error?.message)||isAuthOrRateLimitFailure(log)){await setReconnectPreference(id,false,{lastError:'Auto Reconnect paused after an authentication or rate-limit response.'});}throw error;}
+      try{await waitForReady(updated,90000,processState);}catch(error){const log=await fs.readFile(logFile(id),'utf8').catch(()=> '');if(isAuthOrRateLimitFailure(error?.message)||isAuthOrRateLimitFailure(log)){await setReconnectPreference(id,false,{lastError:'Auto Reconnect paused after an authentication or rate-limit response.'});}healthFailures.delete(id);reconnectState.delete(id);await persistReconnectState(id).catch(()=>{});throw error;}
       await resetSessionUsage(id);
+      healthFailures.delete(id);reconnectState.delete(id);
+      await persistReconnectState(id).catch(()=>{});
       return {ok:true,...await statusOf(updated)};
     })();
     locks.set(id,task);startLocks.set(id,task);
@@ -281,6 +297,7 @@ export function createTunnelManager(options){
       await fs.rm(pidFile(id),{force:true});
       await setReconnectPreference(id,false);
       healthFailures.delete(id);reconnectState.delete(id);
+      await persistReconnectState(id).catch(()=>{});
       return {ok:true,stopped:true};
     })();
     locks.set(id,task);
@@ -315,27 +332,41 @@ export function createTunnelManager(options){
   async function pauseReconnect(id){
     await setReconnectPreference(id,false);
     healthFailures.delete(id);reconnectState.delete(id);
+    await persistReconnectState(id).catch(()=>{});
     const pending=startLocks.get(id);
     if(pending)await pending.catch(()=>{});
     // A start already in flight can persist autoReconnect=true after the first pause.
     await setReconnectPreference(id,false);
     healthFailures.delete(id);reconnectState.delete(id);
+    await persistReconnectState(id).catch(()=>{});
   }
   async function monitor(){
     const registry=await readRegistry();
+    // Hydrate in-memory reconnect progress from the persisted registry so a Dashboard
+    // restart does not reset attempts, backoff timing, or health-failure counts.
+    for(const instance of registry.instances){
+      if(!reconnectState.has(instance.id)&&(instance.reconnectAttempts||instance.reconnectNextAt)){
+        reconnectState.set(instance.id,{attempts:Number(instance.reconnectAttempts)||0,nextAt:Number(instance.reconnectNextAt)||0,...(instance.lastError?{lastError:instance.lastError}:{})});
+      }
+      if(!healthFailures.has(instance.id)&&instance.healthFailures){
+        healthFailures.set(instance.id,Number(instance.healthFailures)||0);
+      }
+    }
     for(const instance of registry.instances){
       if(instance.legacy||!instance.autoReconnect||locks.has(instance.id)||reconnectLocks.has(instance.id))continue;
-      if(await isListening(instance.port)&&await bridgeReady(instance)){healthFailures.delete(instance.id);reconnectState.delete(instance.id);continue;}
+      if(await isListening(instance.port)&&await bridgeReady(instance)){healthFailures.delete(instance.id);reconnectState.delete(instance.id);await persistReconnectState(instance.id).catch(()=>{});continue;}
       const failures=(healthFailures.get(instance.id)||0)+1;healthFailures.set(instance.id,failures);
+      await persistReconnectState(instance.id).catch(()=>{});
       if(failures<3)continue;
       const retry=reconnectState.get(instance.id)||{attempts:0,nextAt:0};
       if(Date.now()<retry.nextAt)continue;
-      if(retry.attempts>=12){await setReconnectPreference(instance.id,false,{lastError:'Auto Reconnect stopped after 12 unsuccessful attempts.'});reconnectState.delete(instance.id);continue;}
+      if(retry.attempts>=12){await setReconnectPreference(instance.id,false,{lastError:'Auto Reconnect stopped after 12 unsuccessful attempts.'});reconnectState.delete(instance.id);await persistReconnectState(instance.id).catch(()=>{});continue;}
       retry.attempts++;
       retry.nextAt=Date.now()+[5000,10000,20000,40000,60000][Math.min(retry.attempts-1,4)];
       reconnectState.set(instance.id,retry);
+      await persistReconnectState(instance.id).catch(()=>{});
       reconnectLocks.add(instance.id);
-      void start(instance.id,{automatic:true}).then(()=>{healthFailures.delete(instance.id);reconnectState.delete(instance.id);}).catch(error=>{retry.lastError=String(error?.message||error).slice(0,180);reconnectState.set(instance.id,retry);}).finally(()=>reconnectLocks.delete(instance.id));
+      void start(instance.id,{automatic:true}).then(()=>{healthFailures.delete(instance.id);reconnectState.delete(instance.id);void persistReconnectState(instance.id).catch(()=>{});}).catch(error=>{retry.lastError=String(error?.message||error).slice(0,180);reconnectState.set(instance.id,retry);void persistReconnectState(instance.id).catch(()=>{});}).finally(()=>reconnectLocks.delete(instance.id));
     }
   }
   return {list,create,update,start,stop,remove,pauseReconnect,monitor,logSources};

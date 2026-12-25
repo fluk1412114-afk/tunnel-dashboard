@@ -807,8 +807,7 @@ async function latencySummary(){
   const bridgeAvg=durations.length?Math.round(durations.reduce((a,b)=>a+b,0)/durations.length):null;
   const routeOf=(tool)=>{
     if(tool.startsWith('serena__'))return'local_serena_stdio';
-    if(tool.startsWith('desktop_'))return'local_desktop_powershell';
-    if(tool.startsWith('browser_'))return'local_browser_cdp';
+    if(tool.startsWith('desktop_')||tool.startsWith('computer_'))return'local_desktop_powershell';
     if(['system_info','list_directory','read_file','write_file','create_directory'].includes(tool))return'local_filesystem_or_os';
     if(tool==='run_powershell')return'local_powershell';
     return'other_or_unclassified';

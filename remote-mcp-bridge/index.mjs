@@ -16,6 +16,8 @@ import { registerTaskTools } from './tasks.mjs';
 import { registerComputerTools } from './computer-tools.mjs';
 import { startScreenStream } from './screen-stream.mjs';
 import { registerGoogleDriveTools } from './google-drive-tools.mjs';
+import { registerCodeTools } from './code-tools.mjs';
+import { registerLspTools } from './lsp-tools.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -592,6 +594,8 @@ async function startHandoverServer() {
 await registerUpstreamTools(server);
 registerSkillsTools(server, { project: PROJECT, bridge: path.dirname(fileURLToPath(import.meta.url)), dataRoot: DATA_ROOT, schema: z });
 registerTaskTools(server, { dataRoot: DATA_ROOT, schema: z, inputRequired, acceptedContent });
+registerCodeTools({ server, z, safePath, textResult, errorResult });
+registerLspTools({ server, z });
 const googleDrive = registerGoogleDriveTools(server, { schema: z });
 googleDriveShutdown = () => googleDrive.shutdown();
 server.registerTool('work_trace', {

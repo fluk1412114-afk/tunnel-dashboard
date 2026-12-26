@@ -77,7 +77,8 @@ foreach ($required in @(
     'remote-mcp-bridge/index.mjs',
     'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json',
     'remote-mcp-bridge/native-capture-ipc.mjs',
-    'remote-mcp-bridge/node_modules/jpeg-js/package.json',
+        'remote-mcp-bridge/node_modules/jpeg-js/package.json',
+    'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
     'experiments/blood-native-capture/live-service/td-native-live.exe'
 )) {
     if (-not (Test-Path (Join-Path $portableStage $required))) {

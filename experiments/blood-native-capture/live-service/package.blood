@@ -1,0 +1,12 @@
+﻿Package {
+ name: "td_native_capture"
+ version: "0.3.0"
+ entry: "td_native_capture.main"
+ ffi: Ffi {
+  symbols: ["td_capture_init", "td_capture_next", "td_capture_close", "td_virtual_width", "td_virtual_height", "td_qpc_now", "td_qpc_frequency", "td_ipc_connect", "td_ipc_publish", "td_ipc_close"]
+  windows: Link {
+   c_sources: ["screen_capture.c"]
+   libs: ["user32", "gdi32", "kernel32", "ws2_32"]
+  }
+ }
+}

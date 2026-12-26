@@ -36,11 +36,16 @@ try {
     if (-not $cargoMatch.Success -or $versions.Count -ne 1) { throw 'Application version values do not match.' }
     Write-Host "PASS version consistency: $rootVersion"
 
-    foreach ($file in @('server.mjs','multi-tunnel.mjs','claude-bridge-supervisor.mjs','incremental-jsonl.mjs','remote-mcp-bridge/index.mjs')) {
+    foreach ($file in @('server.mjs','multi-tunnel.mjs','claude-bridge-supervisor.mjs','incremental-jsonl.mjs','remote-mcp-bridge/index.mjs','remote-mcp-bridge/screen-stream.mjs','remote-mcp-bridge/native-capture-ipc.mjs')) {
         & node --check $file
         if ($LASTEXITCODE -ne 0) { throw "Node syntax failed in $file" }
         Write-Host "PASS Node syntax: $file"
     }
+
+    foreach ($required in @('remote-mcp-bridge/node_modules/jpeg-js/package.json','experiments/blood-native-capture/live-service/td-native-live.exe')) {
+        if (-not (Test-Path $required)) { throw "Required native capture file is missing: $required" }
+    }
+    Write-Host 'PASS native capture files present'
 
     & npm.cmd test
     if ($LASTEXITCODE -ne 0) { throw 'Root test suite failed.' }

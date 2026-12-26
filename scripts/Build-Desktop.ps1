@@ -75,7 +75,10 @@ foreach ($required in @(
     'ai-collaboration.mjs',
     'incremental-jsonl.mjs',
     'remote-mcp-bridge/index.mjs',
-    'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json'
+    'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json',
+    'remote-mcp-bridge/native-capture-ipc.mjs',
+    'remote-mcp-bridge/node_modules/jpeg-js/package.json',
+    'experiments/blood-native-capture/live-service/td-native-live.exe'
 )) {
     if (-not (Test-Path (Join-Path $portableStage $required))) {
         throw "Portable backend staging directory is missing: $required"
@@ -97,6 +100,9 @@ New-Item -ItemType Directory -Force -Path $scriptsResource | Out-Null
 Copy-Item -LiteralPath (Join-Path $portableStage 'scripts\TunnelDashboard-Tray.ps1') -Destination $scriptsResource
 $trayIconSource = Join-Path $portableStage 'scripts\TunnelDashboard.ico'
 if (Test-Path -LiteralPath $trayIconSource) { Copy-Item -LiteralPath $trayIconSource -Destination $scriptsResource }
+$nativeResource = Join-Path $tempResource 'experiments\blood-native-capture\live-service'
+New-Item -ItemType Directory -Force -Path $nativeResource | Out-Null
+Copy-Item -LiteralPath (Join-Path $portableStage 'experiments\blood-native-capture\live-service\td-native-live.exe') -Destination $nativeResource
 $runtimeResource = Join-Path $tempResource 'runtime'
 $bridgeResource = Join-Path $tempResource 'remote-mcp-bridge'
 New-Item -ItemType Directory -Force -Path $runtimeResource,$bridgeResource | Out-Null

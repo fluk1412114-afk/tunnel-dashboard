@@ -33,6 +33,7 @@ try {
   process.env.TUNNEL_DASHBOARD_SCREEN_STREAM_HOST = '127.0.0.1';
   delete process.env.TUNNEL_DASHBOARD_CLAUDE_HTTP;
   delete process.env.TUNNEL_DASHBOARD_CLAUDE_TOKEN;
+  process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE = '0';
 
   screen = await startScreenStream({
     dataRoot,

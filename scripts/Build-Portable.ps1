@@ -135,7 +135,8 @@ try {
     foreach ($requiredDependency in @(
         'node_modules\\@modelcontextprotocol\\client\\package.json',
         'node_modules\\@modelcontextprotocol\\server\\package.json',
-        'node_modules\\zod\\package.json'
+        'node_modules\\zod\\package.json',
+        'node_modules\\jpeg-js\\package.json'
     )) {
         if (-not (Test-Path (Join-Path $stagedBridge $requiredDependency))) {
             throw "Bridge dependency is missing from the package: $requiredDependency"
@@ -196,7 +197,10 @@ try {
             'remote-mcp-bridge/package-lock.json',
             'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json',
             'remote-mcp-bridge/node_modules/@modelcontextprotocol/server/package.json',
-            'remote-mcp-bridge/node_modules/zod/package.json'
+            'remote-mcp-bridge/node_modules/zod/package.json',
+            'remote-mcp-bridge/native-capture-ipc.mjs',
+            'remote-mcp-bridge/node_modules/jpeg-js/package.json',
+            'experiments/blood-native-capture/live-service/td-native-live.exe'
         )) {
             if ($required -notin $names) { throw "Required package file is missing: $required" }
         }

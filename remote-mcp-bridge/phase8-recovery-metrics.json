@@ -1,0 +1,95 @@
+{
+  "startedAt": "2026-12-26T15:55:26.585Z",
+  "finishedAt": "2026-12-26T15:55:29.153Z",
+  "pass": true,
+  "ipcFaults": {
+    "invalidHeader": {
+      "pass": true,
+      "error": "Unsupported native capture frame header"
+    },
+    "incompletePayload": {
+      "pass": true,
+      "error": "Truncated native capture stream (header=0, payload=4)"
+    },
+    "nonContiguousSequence": {
+      "pass": true,
+      "error": "Non-contiguous frame sequence: expected 1, received 5"
+    },
+    "tcpReset": {
+      "pass": true,
+      "activeClientsAfterReset": 0,
+      "errorsSeen": 1
+    },
+    "ipcTimeout": {
+      "pass": true,
+      "timeouts": 1,
+      "error": "Native capture IPC idle timeout after 150ms"
+    }
+  },
+  "fallbackAndCycles": {
+    "nativeFallbackRounds": [
+      {
+        "round": 1,
+        "pass": true,
+        "legacyCalls": 7,
+        "seq1": 3,
+        "seq2": 7,
+        "status": 200,
+        "decoded": "2x2",
+        "lastError": null
+      },
+      {
+        "round": 2,
+        "pass": true,
+        "legacyCalls": 7,
+        "seq1": 3,
+        "seq2": 7,
+        "status": 200,
+        "decoded": "2x2",
+        "lastError": null
+      },
+      {
+        "round": 3,
+        "pass": true,
+        "legacyCalls": 7,
+        "seq1": 3,
+        "seq2": 7,
+        "status": 200,
+        "decoded": "2x2",
+        "lastError": null
+      }
+    ],
+    "startupShutdownCycles": [
+      {
+        "cycle": 1,
+        "pass": true,
+        "framesCaptured": 2,
+        "rssBytes": 84467712
+      },
+      {
+        "cycle": 2,
+        "pass": true,
+        "framesCaptured": 2,
+        "rssBytes": 84492288
+      },
+      {
+        "cycle": 3,
+        "pass": true,
+        "framesCaptured": 2,
+        "rssBytes": 84574208
+      },
+      {
+        "cycle": 4,
+        "pass": true,
+        "framesCaptured": 2,
+        "rssBytes": 84582400
+      },
+      {
+        "cycle": 5,
+        "pass": true,
+        "framesCaptured": 2,
+        "rssBytes": 84582400
+      }
+    ]
+  }
+}

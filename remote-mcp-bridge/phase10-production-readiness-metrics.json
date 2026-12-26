@@ -1,0 +1,90 @@
+{
+  "startedAt": "2026-12-26T17:20:07.123Z",
+  "scenarios": {
+    "defaultNative": {
+      "pass": true,
+      "nativePid": 13536,
+      "source": "native",
+      "nativeFrames": 2,
+      "latest": {
+        "status": 200,
+        "width": 640,
+        "height": 360
+      }
+    },
+    "quickStopStart": {
+      "pass": true,
+      "firstPid": 13536,
+      "secondPid": 9032,
+      "source": "native",
+      "nativeFrames": 2
+    },
+    "crashFallback": {
+      "pass": true,
+      "source": "legacy",
+      "lastCaptureError": null,
+      "latest": {
+        "status": 200,
+        "width": 2,
+        "height": 2
+      }
+    },
+    "legacySwitch": {
+      "pass": true,
+      "source": "legacy",
+      "legacyCalls": 10,
+      "latest": {
+        "status": 200,
+        "width": 2,
+        "height": 2
+      }
+    },
+    "missingExeFallback": {
+      "pass": true,
+      "source": "legacy",
+      "legacyCalls": 3,
+      "latest": {
+        "status": 200,
+        "width": 2,
+        "height": 2
+      }
+    },
+    "startStopCycles": {
+      "pass": true,
+      "cycles": [
+        {
+          "cycle": 1,
+          "pass": true,
+          "nativePid": 16604,
+          "nativeFrames": 1
+        },
+        {
+          "cycle": 2,
+          "pass": true,
+          "nativePid": 12452,
+          "nativeFrames": 1
+        },
+        {
+          "cycle": 3,
+          "pass": true,
+          "nativePid": 15716,
+          "nativeFrames": 1
+        },
+        {
+          "cycle": 4,
+          "pass": true,
+          "nativePid": 17572,
+          "nativeFrames": 1
+        },
+        {
+          "cycle": 5,
+          "pass": true,
+          "nativePid": 16556,
+          "nativeFrames": 1
+        }
+      ]
+    }
+  },
+  "finishedAt": "2026-12-26T17:20:09.417Z",
+  "pass": true
+}

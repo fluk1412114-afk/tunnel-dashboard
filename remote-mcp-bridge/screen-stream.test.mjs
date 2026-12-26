@@ -8,6 +8,7 @@ const { port } = probe.address();
 await new Promise(resolve => probe.close(resolve));
 process.env.TUNNEL_DASHBOARD_SCREEN_STREAM_HOST = '127.0.0.1';
 process.env.TUNNEL_DASHBOARD_SCREEN_STREAM_PORT = String(port);
+process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE = '0';
 let captures = 0;
 let captureDelayMs = 15;
 let concurrentCaptures = 0;

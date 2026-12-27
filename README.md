@@ -2,15 +2,15 @@
 
 # Tunnel Dashboard (TD)
 
-**จัดการ Tunnel, Remote MCP และเครื่องมือบน Windows ได้จากจุดเดียว**
+**จัดการ Tunnel และเครื่องมือ AI บน Windows ได้จากแดชบอร์ดเดียว**
 
-แดชบอร์ดสำหรับดูแลการเชื่อมต่อ จัดการหลาย Tunnel และติดตามการทำงานของ MCP Bridge ได้สะดวกในหน้าเดียว
+ควบคุมการเชื่อมต่อ OpenAI Tunnel, จัดการหลาย Tunnel, ใช้งาน Remote MCP Bridge และ Serena พร้อมติดตามสถานะกับ Log ได้ในที่เดียว
 
-[เริ่มต้นใช้งาน](#-เริ่มต้นใช้งาน) · [ความสามารถ](#-ความสามารถ) · [คู่มือ](#-เอกสารเพิ่มเติม) · [GitHub Releases](https://github.com/fluk1412114-afk/tunnel-dashboard/releases)
+[⬇️ ดาวน์โหลดรุ่นล่าสุด](https://github.com/fluk1412114-afk/tunnel-dashboard/releases/latest) · [🚀 เริ่มต้นใช้งาน](#-เริ่มต้นใช้งาน) · [✨ ความสามารถ](#-ความสามารถ) · [📚 เอกสาร](#-เอกสารเพิ่มเติม)
 
-![Platform](https://img.shields.io/badge/Platform-Windows%20x64-2563eb?style=for-the-badge&logo=windows&logoColor=white)
-![Node.js](https://img.shields.io/badge/Runtime-Node.js%2022-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
-![MCP](https://img.shields.io/badge/Integration-Remote%20MCP-7c3aed?style=for-the-badge)
+![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)
+![Node.js 22](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
+![Remote MCP](https://img.shields.io/badge/Remote-MCP-6C5CE7)
 
 </div>
 
@@ -18,41 +18,48 @@
 
 ## ✨ ภาพรวม
 
-Tunnel Dashboard (TD) ช่วยให้คุณจัดการ OpenAI Tunnel, Remote MCP Bridge และ Serena บน Windows โดยไม่ต้องสลับไปมาหลายหน้าต่าง
+Tunnel Dashboard (TD) เป็นแดชบอร์ดสำหรับ Windows ที่รวมการจัดการ OpenAI Tunnel, Remote MCP Bridge และ Serena ไว้ในหน้าเดียว ช่วยลดการสลับหน้าต่างและทำให้ตรวจสอบการทำงานได้สะดวกขึ้น
 
-เหมาะสำหรับผู้ที่ต้องการเชื่อมต่อเครื่องมือในเครื่องเข้ากับระบบ AI พร้อมดูสถานะและประวัติการทำงานได้อย่างชัดเจน
+เหมาะสำหรับผู้ที่ต้องการเชื่อมต่อเครื่องมือในเครื่องเข้ากับระบบ AI และต้องการเห็นสถานะการเชื่อมต่อ การใช้งาน และ Log อย่างชัดเจน
 
 ## 🚀 ความสามารถ
 
 | ความสามารถ | รายละเอียด |
 |---|---|
-| **Tunnel Control** | ตรวจสอบสถานะ เริ่ม หยุด และเชื่อมต่อใหม่ |
-| **Multi-Tunnel** | จัดการ Tunnel หลายชุด โดยแยก ID, API Key, Profile, Port และ Process |
+| **Tunnel Control** | ดูสถานะ เริ่ม หยุด และเชื่อมต่อ Tunnel ใหม่ |
+| **Multi-Tunnel** | จัดการหลาย Tunnel แยก ID, API Key, Profile, Port และ Process |
 | **Remote MCP Bridge** | เชื่อมต่อเครื่องมือในเครื่องและ Serena ผ่าน MCP |
 | **Serena Manager** | ติดตั้งหรืออัปเดต uv และ Serena พร้อมกำหนด Workspace |
 | **Microsoft Edge** | เชื่อมต่อส่วนขยาย Edge เพื่อดูแท็บ อ่านหน้าเว็บ คลิก และกรอกข้อความ |
-| **Usage Monitor** | ดูสถิติการเรียกใช้เครื่องมือและ Token โดยประมาณ |
-| **Live Log** | ติดตามกิจกรรมและผลการทำงานของเครื่องมือแบบต่อเนื่อง |
-| **Auto Reconnect / Watchdog** | ช่วยตรวจสอบและกู้คืนการเชื่อมต่อเมื่อเกิดปัญหาตามเงื่อนไขของระบบ |
+| **Usage Monitor** | ติดตามสถิติการเรียกใช้เครื่องมือและ Token โดยประมาณ |
+| **Live Log** | ดูกิจกรรมและผลการทำงานของเครื่องมืออย่างต่อเนื่อง |
+| **Auto Reconnect / Watchdog** | ตรวจสอบและช่วยกู้คืนการเชื่อมต่อตามเงื่อนไขของระบบ |
 
 ## 🧭 เริ่มต้นใช้งาน
 
-1. ดาวน์โหลดไฟล์ ZIP รุ่นล่าสุดจาก [GitHub Releases](https://github.com/fluk1412114-afk/tunnel-dashboard/releases)
-2. แตกไฟล์ไว้ในโฟลเดอร์ที่ต้องการ และใช้งานจากโฟลเดอร์เดิม
-3. เปิด `Start-Dashboard.bat`
-4. เปิด Dashboard: [http://127.0.0.1:3211/ui](http://127.0.0.1:3211/ui)
-5. ไปที่ **Overview + Settings** แล้วตั้งค่า Tunnel ID และ OpenAI API Key
-6. ติดตั้ง uv และ Serena หากต้องการใช้งาน พร้อมกำหนด Workspace
-7. กด **Start Tunnel** แล้วตรวจสอบสถานะการเชื่อมต่อ
+### 1. ดาวน์โหลดและเปิดโปรแกรม
+
+1. ดาวน์โหลดไฟล์ ZIP รุ่นล่าสุดจาก [GitHub Releases](https://github.com/fluk1412114-afk/tunnel-dashboard/releases/latest)
+2. แตกไฟล์ไว้ในโฟลเดอร์ที่ต้องการ
+3. เปิดไฟล์ `Start-Dashboard.bat`
+4. เปิดหน้า Dashboard ที่ [http://127.0.0.1:3211/ui](http://127.0.0.1:3211/ui)
+
+### 2. ตั้งค่าการเชื่อมต่อ
+
+1. ไปที่ **Overview + Settings**
+2. กำหนด Tunnel ID และ OpenAI API Key
+3. หากต้องการใช้ Serena ให้ติดตั้ง uv และ Serena แล้วกำหนด Workspace
+4. กด **Start Tunnel** และตรวจสอบสถานะการเชื่อมต่อ
 
 > **หมายเหตุ:** Portable Release รวม Node.js และ Bridge dependencies ไว้แล้ว ไม่จำเป็นต้องติดตั้ง Node.js แยกบนเครื่องที่ใช้รันโปรแกรม
 
 ## 🔀 จัดการหลาย Tunnel
 
 1. เปิดหน้า **Overview + Settings**
-2. กรอกชื่อ Tunnel, Tunnel ID และ API Key ในส่วน **Multi-Tunnel**
-3. กด **เพิ่ม Tunnel**
-4. ใช้ปุ่มบนการ์ดเพื่อเริ่มหรือหยุด Tunnel ที่ต้องการ
+2. ไปที่ส่วน **Multi-Tunnel**
+3. กรอกชื่อ Tunnel, Tunnel ID และ API Key
+4. กด **เพิ่ม Tunnel**
+5. ใช้ปุ่มบนการ์ดเพื่อเริ่มหรือหยุด Tunnel ที่ต้องการ
 
 แต่ละ Tunnel มีการตั้งค่าและ Credential แยกจากกัน การหยุด Tunnel หนึ่งจะไม่สั่งหยุด Tunnel อื่น
 
@@ -109,6 +116,6 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Build-Desktop.ps1
 
 **Tunnel Dashboard (TD)** · Windows x64
 
-หากพบปัญหาหรือมีข้อเสนอแนะ สามารถเปิด [Issue](https://github.com/fluk1412114-afk/tunnel-dashboard/issues) ได้ที่ GitHub
+ดาวน์โหลดรุ่นล่าสุดจาก [GitHub Releases](https://github.com/fluk1412114-afk/tunnel-dashboard/releases/latest) · แจ้งปัญหาหรือข้อเสนอแนะผ่าน [GitHub Issues](https://github.com/fluk1412114-afk/tunnel-dashboard/issues)
 
 </div>

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node index.mjs",
-    "test": "node desktop-overlay.test.mjs && node computer-return-to-origin.test.mjs && node screen-stream.test.mjs && node claude-http.test.mjs && node vision-phase13.test.mjs && node feedback.test.mjs && node google-drive.test.mjs && node smoke-test.mjs",
+    "test": "node native-capture-ipc.test.mjs && node tool-catalog.test.mjs && node desktop-overlay.test.mjs && node computer-return-to-origin.test.mjs && node screen-stream.test.mjs && node claude-http.test.mjs && node vision-phase13.test.mjs && node feedback.test.mjs && node google-drive.test.mjs && node smoke-test.mjs",
     "test:e2e:computer": "node computer-e2e.manual.mjs"
   },
   "dependencies": {

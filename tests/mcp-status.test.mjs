@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateTunnelStatus, MCP_WAITING_TIMEOUT_MS, MCP_WAITING_WARNING } from './multi-tunnel.mjs';
+import { evaluateTunnelStatus, MCP_WAITING_TIMEOUT_MS, MCP_WAITING_WARNING } from '../multi-tunnel.mjs';
 
 test('tools complete -> ready', () => {
   const view = evaluateTunnelStatus({ running: true, ready: true, toolsCount: 34 });

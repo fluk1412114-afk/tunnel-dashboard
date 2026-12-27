@@ -136,9 +136,10 @@ async function runFallbackAndCycleTests() {
       isBusy: () => false
     });
     try {
-      stream.start({ fps: 8, quality: 60, maxWidth: 640, background: true, adaptiveFps: false });
+      stream.start({ fps: 8, quality: 60, maxWidth: 640, background: false, adaptiveFps: false });
       const deadline = Date.now() + 5000;
       while (Date.now() < deadline && stream.snapshot().framesCaptured < 2) {
+        try { await stream.refresh(); } catch { }
         await new Promise(r => setTimeout(r, 50));
       }
       const res1 = await fetch(`http://127.0.0.1:${httpPort}/screen/latest`, { headers: { authorization: `Bearer ${stream.token}` } });
@@ -179,7 +180,7 @@ async function runFallbackAndCycleTests() {
       captureJpeg: async () => validLegacyJpeg,
       isBusy: () => false
     });
-    stream.start({ fps: 8, quality: 60, maxWidth: 640, background: true, adaptiveFps: false });
+    stream.start({ fps: 8, quality: 60, maxWidth: 640, background: false, adaptiveFps: false });
     await new Promise(r => setTimeout(r, 150));
     const snap = stream.snapshot();
     await stream.shutdown();

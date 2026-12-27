@@ -91,8 +91,9 @@ Key repository areas:
 | `remote-mcp-bridge/` | Remote MCP Bridge source, launcher, and dependencies |
 | `apps/desktop/` | Tauri 2 desktop application and frontend shell |
 | `scripts/` | Build, validation, startup, and watchdog scripts |
-| `docs/` | Architecture and user documentation |
-| `CHANGELOG.md` | Version history |
+| `docs/` | Architecture, context and user documentation |
+| `tests/` | Backend regression tests |
+| `docs/CHANGELOG.md` | Version history |
 
 The desktop application reuses the established Node.js backend and per-user data locations instead of maintaining a second implementation of Tunnel and Bridge management. See [Desktop architecture](docs/DESKTOP-ARCHITECTURE.md) for startup, packaging, and data-compatibility details.
 
@@ -134,7 +135,9 @@ The desktop installer bundles the Node.js 22 LTS runtime and Bridge dependencies
 - [Multi-Tunnel user guide](docs/MULTI-TUNNEL-USER-GUIDE.md)
 - [Multi-Tunnel architecture](docs/MULTI-TUNNEL-ARCHITECTURE.md)
 - [Project structure](docs/PROJECT-STRUCTURE.md)
-- [Changelog](CHANGELOG.md)
+- [Master context](docs/TD_MASTER_CONTEXT.md)
+- [Dependency map](docs/DEPENDENCY-MAP.md)
+- [Changelog](docs/CHANGELOG.md)
 
 ## AI-assisted development
 

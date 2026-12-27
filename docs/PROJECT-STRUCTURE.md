@@ -20,7 +20,8 @@ The project root is D:\WATIT\Downloads\tunnel-dashboard-main. The folder name is
 | Folder | Purpose |
 |---|---|
 | `apps/` | Windows Desktop app source and Tauri shell |
-| `docs/` | Architecture and project documentation |
+| `docs/` | Architecture, context, changelog and project documentation |
+| `tests/` | Backend regression tests run by `npm test` |
 | `remote-mcp-bridge/` | Bridge runtime source, lockfile, vendor assets, and dependencies |
 | `scripts/` | Supported startup, watchdog, packaging, and installation scripts |
 | `.agents/skills/` | Project-integrated agent skills and their references |
@@ -30,7 +31,7 @@ The project root is D:\WATIT\Downloads\tunnel-dashboard-main. The folder name is
 | `releases/` | Packaged installers and release artifacts |
 | `_maintenance/backups/` | Historical source backups, preserving their original relative paths; not runtime inputs |
 
-Keep the root limited to active entry points, project-level tests, and project metadata. Historical copies belong under `_maintenance/backups/`; never run files from `_maintenance/` during normal startup.
+Keep the root limited to active entry points and project metadata. Tests live in `tests/`, docs in `docs/`, and historical copies under `_maintenance/backups/`; never run files from `_maintenance/` during normal startup.
 ## Runtime relationship
 
 server.mjs serves the Dashboard and coordinates the local Tunnel Client. The Tunnel Client launches the configured Node.js executable with remote-mcp-bridge/index.mjs as its argument; the Bridge runs as a separate stdio MCP process and starts/aggregates the local Serena upstream. This process separation is required by the MCP stdio transport; it does not mean these are separate user-facing projects.

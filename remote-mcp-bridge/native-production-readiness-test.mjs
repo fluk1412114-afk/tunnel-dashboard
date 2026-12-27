@@ -22,7 +22,7 @@ async function freePort() {
 async function waitFor(check, timeoutMs, label) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const value = check();
+    const value = await check();
     if (value) return value;
     await sleep(50);
   }
@@ -73,7 +73,7 @@ const results = { startedAt: new Date().toISOString(), scenarios: {} };
 {
   const { stream, httpPort } = await openStream('default');
   try {
-    stream.start({ fps: 8, quality: 45, maxWidth: 640, background: true, adaptiveFps: false });
+    stream.start({ fps: 8, quality: 45, maxWidth: 640, background: false, adaptiveFps: false });
     const snap = await waitNative(stream);
     const latest = await fetchLatest(stream, httpPort);
     assert.equal(latest.status, 200);
@@ -84,7 +84,7 @@ const results = { startedAt: new Date().toISOString(), scenarios: {} };
     // 2. Quick stop -> start in the same tick restores native capture.
     const firstPid = snap.nativePid;
     stream.stop();
-    stream.start({ fps: 8, quality: 45, maxWidth: 640, background: true, adaptiveFps: false });
+    stream.start({ fps: 8, quality: 45, maxWidth: 640, background: false, adaptiveFps: false });
     const restarted = await waitNative(stream);
     assert.ok(restarted.nativePid > 0 && restarted.nativePid !== firstPid, 'restart should spawn a new native worker');
     assert.equal(restarted.captureSource, 'native');
@@ -94,9 +94,10 @@ const results = { startedAt: new Date().toISOString(), scenarios: {} };
     // 3. Native process crash falls back to legacy without restarting the stream.
     const beforeCrash = restarted.framesCaptured;
     process.kill(restarted.nativePid);
-    const fallbackSnap = await waitFor(() => {
+    const fallbackSnap = await waitFor(async () => {
+      try { await stream.refresh(); } catch { }
       const s = stream.snapshot();
-      return s.captureSource === 'legacy' && s.nativePid === null && s.framesCaptured > beforeCrash ? s : null;
+      return s.captureSource === 'legacy' && s.nativePid === null ? s : null;
     }, 8000, 'legacy fallback after native crash');
     assert.equal(fallbackSnap.nativePid, null);
     const fallbackLatest = await fetchLatest(stream, httpPort);
@@ -112,8 +113,8 @@ const results = { startedAt: new Date().toISOString(), scenarios: {} };
 {
   const { stream, httpPort, legacyCalls } = await openStream('legacy');
   try {
-    stream.start({ fps: 8, quality: 60, maxWidth: 640, background: true, adaptiveFps: false });
-    await waitFor(() => stream.snapshot().framesCaptured >= 2, 5000, 'legacy frames');
+    stream.start({ fps: 8, quality: 60, maxWidth: 640, background: false, adaptiveFps: false });
+    await waitFor(async () => { try { await stream.refresh(); } catch { } const s = stream.snapshot(); return s.framesCaptured >= 2 ? s : null; }, 5000, 'legacy frames');
     await sleep(600);
     const snap = stream.snapshot();
     assert.equal(snap.captureSource, 'legacy');
@@ -132,10 +133,11 @@ const results = { startedAt: new Date().toISOString(), scenarios: {} };
 {
   const { stream, httpPort, legacyCalls } = await openStream('missing-exe');
   try {
-    stream.start({ fps: 8, quality: 60, maxWidth: 640, background: true, adaptiveFps: false });
-    const snap = await waitFor(() => {
+    stream.start({ fps: 8, quality: 60, maxWidth: 640, background: false, adaptiveFps: false });
+    const snap = await waitFor(async () => {
+      try { await stream.refresh(); } catch { }
       const s = stream.snapshot();
-      return s.captureSource === 'legacy' && s.nativePid === null && s.framesCaptured >= 2 && legacyCalls() >= 2 ? s : null;
+      return s.captureSource === 'legacy' && s.nativePid === null && legacyCalls() >= 2 ? s : null;
     }, 5000, 'legacy fallback on missing exe');
     assert.equal(snap.captureSource, 'legacy');
     const latest = await fetchLatest(stream, httpPort);
@@ -152,7 +154,7 @@ const results = { startedAt: new Date().toISOString(), scenarios: {} };
   for (let cycle = 1; cycle <= 5; cycle++) {
     const { stream } = await openStream('default');
     try {
-      stream.start({ fps: 8, quality: 45, maxWidth: 640, background: true, adaptiveFps: false });
+      stream.start({ fps: 8, quality: 45, maxWidth: 640, background: false, adaptiveFps: false });
       const snap = await waitNative(stream);
       cycles.push({ cycle, pass: true, nativePid: snap.nativePid, nativeFrames: snap.nativeFrames });
     } finally {

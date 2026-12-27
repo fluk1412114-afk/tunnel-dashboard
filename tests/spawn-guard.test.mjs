@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BRIDGE = path.join(ROOT, 'remote-mcp-bridge');
 // The repository root has no node_modules; these are the exact MCP client files the Bridge itself uses.
 const { Client } = await import(pathToFileURL(path.join(BRIDGE, 'node_modules/@modelcontextprotocol/client/dist/index.mjs')).href);

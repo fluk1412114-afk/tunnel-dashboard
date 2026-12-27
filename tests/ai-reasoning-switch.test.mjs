@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const server = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
-const ui = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
+const ui = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
 test('AI Reasoning switch backend state and queue guards are present', () => {
   assert.match(server, /AI_REASONING_STATE_FILE=path\.join\(LOCAL_STORE,'ai-reasoning-state\.json'\)/);

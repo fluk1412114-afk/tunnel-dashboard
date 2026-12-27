@@ -30,7 +30,7 @@ process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE = '1';
 process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE_PORT = '47631';
 const stream = await startScreenStream({ dataRoot: process.env.TEMP, captureJpeg: async () => { throw new Error('legacy fallback should not be used in native test'); }, isBusy: () => false });
 try {
-  stream.start({ fps: 8, quality: 45, maxWidth: 640, background: true, adaptiveFps: false });
+  stream.start({ fps: 8, quality: 45, maxWidth: 640, background: false, adaptiveFps: false });
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline && stream.snapshot().nativeFrames < 1) await new Promise(resolve => setTimeout(resolve, 100));
   await new Promise(resolve => setTimeout(resolve, 5000));

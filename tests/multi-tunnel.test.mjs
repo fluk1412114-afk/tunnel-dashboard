@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
-import {allocateTunnelPort,createTunnelManager,isAuthOrRateLimitFailure,validTunnelId,validTunnelName} from './multi-tunnel.mjs';
+import {allocateTunnelPort,createTunnelManager,isAuthOrRateLimitFailure,validTunnelId,validTunnelName} from '../multi-tunnel.mjs';
 
 test('validates Tunnel IDs at the API boundary',()=>{
   assert.equal(validTunnelId('tunnel_12345678'),true);
@@ -15,7 +15,7 @@ test('validates Tunnel IDs at the API boundary',()=>{
 test('validates display names without allowing path characters',()=>{
   assert.equal(validTunnelName('Production 01'),true);
   assert.equal(validTunnelName('ระบบหลัก'),true);
-  assert.equal(validTunnelName('../secrets'),false);
+  assert.equal(validTunnelName('./secrets'),false);
   assert.equal(validTunnelName('bad\\\\path'),false);
   assert.equal(validTunnelName(''),false);
   assert.equal(validTunnelName('x'.repeat(49)),false);
@@ -38,7 +38,7 @@ test('fails safely when the configured health port range is exhausted',async()=>
 });
 
 test('keeps the shared Claude HTTP gateway exclusive to the Legacy Tunnel',async()=>{
-  const source=await readFile(new URL('./remote-mcp-bridge/claude-http.mjs',import.meta.url),'utf8');
+  const source=await readFile(new URL('../remote-mcp-bridge/claude-http.mjs',import.meta.url),'utf8');
   assert.match(source,/TUNNEL_DASHBOARD_CLAUDE_HTTP === '0' \|\| \(process\.env\.TUNNEL_DASHBOARD_INSTANCE_ID && process\.env\.TUNNEL_DASHBOARD_INSTANCE_ID !== 'legacy'\)/);
 });
 

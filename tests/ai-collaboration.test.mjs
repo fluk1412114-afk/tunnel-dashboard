@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {createAICollaboration} from './ai-collaboration.mjs';
+import {createAICollaboration} from '../ai-collaboration.mjs';
 
 const keyA='11111111-1111-4111-8111-111111111111';
 const keyB='22222222-2222-4222-8222-222222222222';

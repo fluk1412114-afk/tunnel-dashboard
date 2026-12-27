@@ -29,7 +29,7 @@ const parseTunnelId=text=>{
 
 export const MCP_WAITING_TIMEOUT_MS = 60000;
 export const MCP_WAITING_WARNING = 'MCP Bridge ไม่ตอบสนอง · ตรวจสอบ log';
-// Exported so mcp-status.test.mjs can check the three card states without a live Bridge.
+// Exported so tests/mcp-status.test.mjs can check the three card states without a live Bridge.
 export function evaluateTunnelStatus({ running = false, ready = false, toolsCount = 0, waitingSince = 0, now = Date.now(), timeoutMs = MCP_WAITING_TIMEOUT_MS } = {}) {
   if (running && ready && Number(toolsCount) > 0) return { state: 'ready', text: 'พร้อมใช้งาน', waitingSince: 0 };
   if (!running) return { state: 'disconnected', text: 'ไม่ได้เชื่อมต่อ', waitingSince: 0 };

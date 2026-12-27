@@ -1,6 +1,6 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isSerenaLanguageServerCommandLine,isOrphanedProcess} from './server.mjs';
+import {isSerenaLanguageServerCommandLine,isOrphanedProcess} from '../server.mjs';
 
 test('recognizes Serena SolidLSP PowerShellEditorServices command line',()=>{
   const commandLine = `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo -NoProfile -File "C:\\Users\\Watit\\.serena\\cache\\powershell\\Start-EditorServices.ps1" -HostName 'SolidLSP'`;

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import { performance } from 'node:perf_hooks';
-import jpeg from './remote-mcp-bridge/node_modules/jpeg-js/index.js';
-import { encodeBgraFrameToJpeg } from './remote-mcp-bridge/screen-stream.mjs';
-import { startNativeCaptureIpc } from './remote-mcp-bridge/native-capture-ipc.mjs';
+import jpeg from '../remote-mcp-bridge/node_modules/jpeg-js/index.js';
+import { encodeBgraFrameToJpeg } from '../remote-mcp-bridge/screen-stream.mjs';
+import { startNativeCaptureIpc } from '../remote-mcp-bridge/native-capture-ipc.mjs';
 
 // Resize + BGRA to RGB conversion: 4x2 source scaled to 2x1 keeps the left/right source pixels.
 const red = [0, 0, 255, 255];

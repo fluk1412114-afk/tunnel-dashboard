@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const server = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
-const ui = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8');
+const ui = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 
 test('AI provider is inferred from editable Base URL and common provider presets', () => {
   assert.match(server, /function detectAIProvider\(baseUrl\)/);

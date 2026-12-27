@@ -1,0 +1,103 @@
+{
+  "auditDate": "2026-12-26",
+  "project": "Tunnel Dashboard (TD)",
+  "version": "0.5.5",
+  "runtime": {
+    "dashboardApp": { "pid": 11720, "parentPid": 18076, "exe": "%LOCALAPPDATA%\\Tunnel Dashboard\\tunnel-dashboard.exe" },
+    "dashboardServer": { "pid": 6980, "parentPid": 11720, "exe": "%LOCALAPPDATA%\\Tunnel Dashboard\\backend\\runtime\\node.exe", "args": "backend/server.mjs", "port": 3211 },
+    "tunnelClientLegacy": { "pid": 8432, "parentPid": 6980, "profile": "remote-mcp.yaml", "healthPort": 25836 },
+    "bridgeLegacy": { "pid": 8376, "parentPid": 8432, "module": "backend/remote-mcp-bridge/index.mjs", "mcpPort": 38472, "screenStreamPort": 38473, "toolsCount": 111, "serenaTools": 34, "ready": true },
+    "tunnelClientR2": { "pid": 2124, "parentPid": 6980, "profile": "tunnels/73a2ccea-6bc3-475a-8415-2ab0568f6bf9/profile.yaml", "healthPort": 25837 },
+    "bridgeR2": { "pid": 17080, "parentPid": 2124, "module": "backend/remote-mcp-bridge/index.mjs", "mcpPort": null, "screenStreamPort": null, "toolsCount": 111, "serenaTools": 34, "ready": true, "httpGatewayAvailable": false, "reason": "port conflict with legacy bridge" },
+    "nativeCapture": { "pid": 18836, "parentPid": 8376, "exe": "experiments/blood-native-capture/live-service/td-native-live.exe", "ipcPort": 47631, "resolution": "1920x1080 BGRA" },
+    "mcpEndpoint": "http://127.0.0.1:38472/mcp",
+    "mcpTools": 111
+  },
+  "sourceComparison": {
+    "sourceOfTruth": "D:\\WATIT\\Downloads\\Tunnel Dashboard (TD)",
+    "files": [
+      { "file": "remote-mcp-bridge/index.mjs", "same": true },
+      { "file": "remote-mcp-bridge/screen-stream.mjs", "same": true },
+      { "file": "remote-mcp-bridge/computer-tools.mjs", "same": true },
+      { "file": "remote-mcp-bridge/native-capture-ipc.mjs", "same": true },
+      { "file": "remote-mcp-bridge/desktop-worker.ps1", "same": true },
+      { "file": "package.json", "same": true }
+    ]
+  },
+  "duplicateRuntime": {
+    "bridges": 2,
+    "resolution": "kept both; legacy is production bridge for HTTP/MCP/vision/computer-control; R2 is secondary MCP-only tunnel",
+    "killedProcesses": [],
+    "backup": "none needed (no state changed)"
+  },
+  "streamingTest": {
+    "durationSec": 180.0,
+    "captureSource": "native",
+    "nativePid": 18836,
+    "fpsTarget": 8,
+    "framesReceived": 1439,
+    "actualFps": 7.99,
+    "uniqueSequences": 1439,
+    "duplicateSequences": 0,
+    "sequenceGaps": 0,
+    "allFramesJpeg": true,
+    "avgFrameBytes": 127729,
+    "bytesTotal": 183802204,
+    "latencyMs": { "avg": 95, "p50": 59, "p95": 392, "max": 693 },
+    "interFrameMs": { "p50": 123, "p95": 168, "max": 753 },
+    "latestPolls": { "total": 18, "ok": 18, "failed": 0 },
+    "visionLatest": { "status": 200, "bytes": 127813, "jpeg": true },
+    "status": {
+      "framesCaptured": 2312,
+      "framesSent": 1439,
+      "framesUnchanged": 0,
+      "framesDropped": 0,
+      "captureErrors": 0,
+      "lastCaptureError": null,
+      "subscribers": 0,
+      "avgCaptureDurationMs": 55,
+      "lastCaptureDurationMs": 49
+    }
+  },
+  "computerControlTest": {
+    "durationSec": 180,
+    "application": "Notepad (PID 19264)",
+    "actions": [
+      { "action": "focus", "success": true },
+      { "action": "observe", "success": true, "frameBytes": 22431 },
+      { "action": "type", "text": "TD Audit Test 2026-12-26", "success": true, "changed": true, "durationMs": 468 },
+      { "action": "keypress Ctrl+A", "success": true },
+      { "action": "keypress Ctrl+C", "success": true, "clipboardVerified": true },
+      { "action": "move", "success": true },
+      { "action": "click", "success": true, "changed": true, "durationMs": 528 },
+      { "action": "watch", "success": true, "samplesObserved": 15, "framesCaptured": 1 },
+      { "action": "latest_frame", "success": true, "ageMs": 24 },
+      { "action": "monitor", "success": true, "frames": 3 }
+    ],
+    "inputSuccessRate": "5/5 (100%)",
+    "recoveryEvents": 0,
+    "controlOwnerStayedAI": true
+  },
+  "performance": {
+    "streaming": {
+      "bridge8376CpuPctOneCore": 90.0,
+      "bridge8376MemMB": 265,
+      "server6980MemMB": 68,
+      "app11720MemMB": 23,
+      "r2Bridge17080MemMB": 62,
+      "nativeCaptureMemMB": 28.6
+    },
+    "idle": {
+      "bridge8376CpuPctOneCore": 11.8
+    }
+  },
+  "remainingIssues": [
+    "Duplicate bridges (legacy+R2) each spawn Serena+desktop worker; R2 cannot bind 38472/38473 (port conflict); no HTTP gateway/vision/screen-stream on R2",
+    "Control guard sensitive to physical input (owner becomes USER and stops stream)",
+    "Native capture exe is prebuilt; no compiler available to patch; relies on TCP backpressure",
+    "framesUnchanged=0 during 180s test (every encoded frame differed)",
+    "Capture duration rises from ~3ms to ~55ms with a subscriber (encoding on capture path)",
+    "Working tree has 28 uncommitted changes; no commit/push performed"
+  ],
+  "productionReadiness": "Functional and stable for tested scenarios; duplicate-bridge port conflict and native-binary limitations documented"
+}

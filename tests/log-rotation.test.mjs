@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { pruneArchives } from './remote-mcp-bridge/activity-log.mjs';
+import { pruneArchives } from '../remote-mcp-bridge/activity-log.mjs';
 
 test('pruneArchives keeps the newest archives under the size cap and never touches the active log', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'td-rotation-'));

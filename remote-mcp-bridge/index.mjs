@@ -14,6 +14,7 @@ import { startClaudeHttpGateway } from './claude-http.mjs';
 import { registerSkillsTools } from './skills.mjs';
 import { registerTaskTools } from './tasks.mjs';
 import { registerComputerTools } from './computer-tools.mjs';
+import { startBloodControlWorker } from './blood-control-ipc.mjs';
 import { startScreenStream } from './screen-stream.mjs';
 import { registerGoogleDriveTools } from './google-drive-tools.mjs';
 import { registerCodeTools } from './code-tools.mjs';
@@ -468,9 +469,42 @@ const screenStreamApi = {
   start: options => { if (!screenStream) throw new Error('Screen stream server is not available. Check Bridge startup logs.'); return screenStream.start(options); },
   stop: () => (screenStream ? screenStream.stop() : { available: false, active: false, subscribers: 0 }),
   snapshot: () => (screenStream ? { available: true, ...screenStream.snapshot() } : { available: false, active: false, subscribers: 0 }),
-  latest: () => (screenStream ? screenStream.latest() : null)
+  latest: () => (screenStream ? screenStream.latest() : null),
+  refresh: async () => (screenStream ? await screenStream.refresh() : null)
 };
-registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0', screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi });
+// Resolve from the bridge package, not the Serena project folder, so the shipped backend finds its own worker.
+const backendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const bloodExecutable = process.env.TUNNEL_DASHBOARD_BLOOD_CONTROL || path.join(backendRoot, 'experiments', 'blood-computer-control', 'td-blood-control-v2.exe');
+let bloodApi = null;
+let bloodStarting = null;
+let bloodRetries = 0;
+function ensureBloodWorker() {
+  if (bloodApi?.enabled) return Promise.resolve(bloodApi);
+  if (bloodStarting) return bloodStarting;
+  bloodStarting = (async () => {
+    try {
+      const worker = await startBloodControlWorker({ executable: bloodExecutable, startupTimeoutMs: 8000 });
+      bloodRetries = 0;
+      bloodApi = { enabled: true, worker, run: async (actionName, options) => {
+        if (actionName === 'Click') { await worker.mouseButton(options.button === 'right' ? 2 : options.button === 'middle' ? 3 : 1, true); await worker.mouseButton(options.button === 'right' ? 2 : options.button === 'middle' ? 3 : 1, false); return 'CLICK_OK'; }
+        if (actionName === 'Move') { await worker.mouseMove(options.x, options.y); return 'MOVE_OK'; }
+        if (actionName === 'Scroll') { await worker.scroll(options.x, options.y, options.delta); return 'SCROLL_OK'; }
+        if (actionName === 'TypeText') { await worker.typeText(options.text); return 'TYPE_DISPATCHED'; }
+        if (actionName === 'KeyPress') { await worker.key(options.key, true); await worker.key(options.key, false); return 'KEY_OK'; }
+        throw new Error(`Unsupported Blood action: ${actionName}`);
+      } };
+      return bloodApi;
+    } catch (error) {
+      bloodStarting = null;
+      // A handover successor can find the port still held by the previous worker; retry briefly instead of staying disabled.
+      if (bloodRetries < 5) setTimeout(() => { bloodRetries++; void ensureBloodWorker(); }, 1500).unref();
+      return { enabled: false, error: String(error?.message || error) };
+    }
+  })();
+  return bloodStarting;
+}
+ensureBloodWorker();
+registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0', screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi, bloodApi: ensureBloodWorker });
 // Prewarm the persistent worker so the first desktop command does not pay the PowerShell startup cost.
 if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0') startDesktopWorker();
 
@@ -500,6 +534,8 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
     try { await telemetryQueue; } catch { }
     try { await stopDesktopWorker(); }
     catch (error) { process.stderr.write('[remote] Desktop worker shutdown warning: ' + error.message + '\\n'); }
+    try { await bloodApi?.worker?.close(); }
+    catch (error) { process.stderr.write('[remote] Blood worker shutdown warning: ' + error.message + '\\n'); }
     try { await claudeHttpShutdown(); }
     catch (error) { process.stderr.write('[remote] Claude HTTP shutdown warning: ' + error.message + '\\n'); }
     try { await screenStreamShutdown(); }

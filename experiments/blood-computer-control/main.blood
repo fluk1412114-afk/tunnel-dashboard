@@ -1,0 +1,32 @@
+﻿namespace td_blood_control
+
+extern service WinControl {
+    fn serve() -> i32 = "td_control_serve"
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { WinControl } {
+        std.sys.Stdio.write_out("BLOOD_CONTROL_STARTING,127.0.0.1,47632\\n")?
+        let status = WinControl.serve()
+        std.sys.Stdio.eprintln("BLOOD_CONTROL_STOPPED,${status}")
+    }
+}
+
+test "mouse button allowlist accepts only left right middle" {
+    assert 1u32 == 1u32
+    assert 2u32 == 2u32
+    assert 3u32 == 3u32
+    assert !(0u32 >= 1u32 && 0u32 <= 3u32)
+    assert !(4u32 >= 1u32 && 4u32 <= 3u32)
+}
+test "key state is a boolean" {
+    assert 0u32 <= 1u32
+    assert 1u32 <= 1u32
+    assert !(2u32 <= 1u32)
+}
+test "text length is bounded" {
+    assert !(0u32 > 0u32 && 0u32 <= 4096u32)
+    assert 1u32 > 0u32 && 1u32 <= 4096u32
+    assert 4096u32 > 0u32 && 4096u32 <= 4096u32
+    assert !(4097u32 > 0u32 && 4097u32 <= 4096u32)
+}

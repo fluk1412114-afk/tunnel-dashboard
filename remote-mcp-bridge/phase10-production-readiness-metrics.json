@@ -1,11 +1,11 @@
 {
-  "startedAt": "2026-12-26T17:20:07.123Z",
+  "startedAt": "2026-12-26T18:53:03.633Z",
   "scenarios": {
     "defaultNative": {
       "pass": true,
-      "nativePid": 13536,
+      "nativePid": 16620,
       "source": "native",
-      "nativeFrames": 2,
+      "nativeFrames": 1,
       "latest": {
         "status": 200,
         "width": 640,
@@ -14,10 +14,10 @@
     },
     "quickStopStart": {
       "pass": true,
-      "firstPid": 13536,
-      "secondPid": 9032,
+      "firstPid": 16620,
+      "secondPid": 15940,
       "source": "native",
-      "nativeFrames": 2
+      "nativeFrames": 1
     },
     "crashFallback": {
       "pass": true,
@@ -32,7 +32,7 @@
     "legacySwitch": {
       "pass": true,
       "source": "legacy",
-      "legacyCalls": 10,
+      "legacyCalls": 3,
       "latest": {
         "status": 200,
         "width": 2,
@@ -42,7 +42,7 @@
     "missingExeFallback": {
       "pass": true,
       "source": "legacy",
-      "legacyCalls": 3,
+      "legacyCalls": 2,
       "latest": {
         "status": 200,
         "width": 2,
@@ -55,36 +55,36 @@
         {
           "cycle": 1,
           "pass": true,
-          "nativePid": 16604,
-          "nativeFrames": 1
+          "nativePid": 9108,
+          "nativeFrames": 2
         },
         {
           "cycle": 2,
           "pass": true,
-          "nativePid": 12452,
+          "nativePid": 19108,
           "nativeFrames": 1
         },
         {
           "cycle": 3,
           "pass": true,
-          "nativePid": 15716,
+          "nativePid": 19600,
           "nativeFrames": 1
         },
         {
           "cycle": 4,
           "pass": true,
-          "nativePid": 17572,
+          "nativePid": 9004,
           "nativeFrames": 1
         },
         {
           "cycle": 5,
           "pass": true,
-          "nativePid": 16556,
+          "nativePid": 11912,
           "nativeFrames": 1
         }
       ]
     }
   },
-  "finishedAt": "2026-12-26T17:20:09.417Z",
+  "finishedAt": "2026-12-26T18:53:05.523Z",
   "pass": true
 }

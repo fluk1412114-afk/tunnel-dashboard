@@ -1,17 +1,17 @@
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { LspClient } from './lsp-client.mjs';
 
-import { fileURLToPath as _fu } from 'node:url';
-const __dir = path.dirname(_fu(import.meta.url));
+const __dir = path.dirname(fileURLToPath(import.meta.url));
 function resolveLanguageServer() {
   const candidates = [];
   if (process.env.TUNNEL_DASHBOARD_LSP_TS_SERVER) candidates.push(process.env.TUNNEL_DASHBOARD_LSP_TS_SERVER);
   const binName = process.platform === 'win32' ? 'typescript-language-server.cmd' : 'typescript-language-server';
   candidates.push(path.join(__dir, 'node_modules', '.bin', binName));
-  candidates.push('C:/Users/Watit/.serena/language_servers/static/TypeScriptLanguageServer/ts-lsp/node_modules/.bin/typescript-language-server.cmd');
+  candidates.push(path.join(os.homedir(), '.serena', 'language_servers', 'static', 'TypeScriptLanguageServer', 'ts-lsp', 'node_modules', '.bin', binName));
   for (const c of candidates) {
     try { if (c && existsSync(c)) return c; } catch {}
   }

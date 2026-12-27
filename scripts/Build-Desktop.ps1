@@ -74,12 +74,14 @@ foreach ($required in @(
     'claude-bridge-supervisor.mjs',
     'ai-collaboration.mjs',
     'incremental-jsonl.mjs',
+    'bridge-readiness.mjs',
     'remote-mcp-bridge/index.mjs',
     'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json',
     'remote-mcp-bridge/native-capture-ipc.mjs',
-        'remote-mcp-bridge/node_modules/jpeg-js/package.json',
-    'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
-    'experiments/blood-native-capture/live-service/td-native-live.exe'
+    'remote-mcp-bridge/node_modules/jpeg-js/package.json',
+    'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
+    'experiments/blood-native-capture/live-service/td-native-live.exe',
+    'experiments/blood-computer-control/td-blood-control-v2.exe'
 )) {
     if (-not (Test-Path (Join-Path $portableStage $required))) {
         throw "Portable backend staging directory is missing: $required"
@@ -96,6 +98,7 @@ Copy-Item -LiteralPath (Join-Path $portableStage 'multi-tunnel.mjs') -Destinatio
 Copy-Item -LiteralPath (Join-Path $portableStage 'claude-bridge-supervisor.mjs') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'ai-collaboration.mjs') -Destination $tempResource
 Copy-Item -LiteralPath (Join-Path $portableStage 'incremental-jsonl.mjs') -Destination $tempResource
+Copy-Item -LiteralPath (Join-Path $portableStage 'bridge-readiness.mjs') -Destination $tempResource
 $scriptsResource = Join-Path $tempResource 'scripts'
 New-Item -ItemType Directory -Force -Path $scriptsResource | Out-Null
 Copy-Item -LiteralPath (Join-Path $portableStage 'scripts\TunnelDashboard-Tray.ps1') -Destination $scriptsResource
@@ -104,6 +107,9 @@ if (Test-Path -LiteralPath $trayIconSource) { Copy-Item -LiteralPath $trayIconSo
 $nativeResource = Join-Path $tempResource 'experiments\blood-native-capture\live-service'
 New-Item -ItemType Directory -Force -Path $nativeResource | Out-Null
 Copy-Item -LiteralPath (Join-Path $portableStage 'experiments\blood-native-capture\live-service\td-native-live.exe') -Destination $nativeResource
+$bloodResource = Join-Path $tempResource 'experiments\blood-computer-control'
+New-Item -ItemType Directory -Force -Path $bloodResource | Out-Null
+Copy-Item -Path (Join-Path $portableStage 'experiments\blood-computer-control\*') -Destination $bloodResource -Recurse -Force
 $runtimeResource = Join-Path $tempResource 'runtime'
 $bridgeResource = Join-Path $tempResource 'remote-mcp-bridge'
 New-Item -ItemType Directory -Force -Path $runtimeResource,$bridgeResource | Out-Null

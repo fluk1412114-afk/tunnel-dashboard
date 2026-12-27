@@ -66,12 +66,12 @@ description: ตรวจสอบ Source Code ของ Tunnel Dashboard โด
 - `scripts/Validate-Desktop.ps1`
 
 ## 2. Tests ที่ควรตรวจควบคู่
-- `ai-collaboration.test.mjs`
-- `ai-settings.test.mjs`
-- `incremental-jsonl.test.mjs`
-- `live-reasoning.test.mjs`
-- `log-rotation.test.mjs`
-- `multi-tunnel.test.mjs`
+- `tests/ai-collaboration.test.mjs`
+- `tests/ai-settings.test.mjs`
+- `tests/incremental-jsonl.test.mjs`
+- `tests/live-reasoning.test.mjs`
+- `tests/log-rotation.test.mjs`
+- `tests/multi-tunnel.test.mjs`
 - `remote-mcp-bridge/smoke-test.mjs`
 ตรวจ test ที่ตรงกับส่วนที่แก้ และใช้ผลทดสอบยืนยันข้อสรุป
 
@@ -79,8 +79,8 @@ description: ตรวจสอบ Source Code ของ Tunnel Dashboard โด
 เลือกอ่านตามขอบเขตงาน:
 - `AGENTS.md` — กติกาการทำงานใน repository
 - `README.md` — วิธีใช้งานและภาพรวม
-- `TD_MASTER_CONTEXT.md` — บริบทและสถาปัตยกรรม TD
-- `DEPENDENCY-MAP.md` — ความสัมพันธ์ระหว่างโมดูล
+- `docs/TD_MASTER_CONTEXT.md` — บริบทและสถาปัตยกรรม TD
+- `docs/DEPENDENCY-MAP.md` — ความสัมพันธ์ระหว่างโมดูล
 - `remote-mcp-bridge/README.md` — ขอบเขต MCP Bridge
 เอกสารใช้เป็นบริบท ไม่ให้นับรวมเป็น source code
 

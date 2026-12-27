@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { nativeCaptureEnabled } from './remote-mcp-bridge/screen-stream.mjs';
+import { nativeCaptureEnabled } from '../remote-mcp-bridge/screen-stream.mjs';
 
 const previous = process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE;
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'td-capture-setting-'));

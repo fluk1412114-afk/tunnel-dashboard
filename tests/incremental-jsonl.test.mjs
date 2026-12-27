@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createJsonlRecordReader } from './incremental-jsonl.mjs';
+import { createJsonlRecordReader } from '../incremental-jsonl.mjs';
 
 test('JSONL reader parses the initial tail once and then reads appended records', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'td-jsonl-incremental-'));

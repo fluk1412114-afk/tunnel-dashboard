@@ -16,7 +16,7 @@ const externalWorkspace = path.join(os.tmpdir(), 'remote-bridge-access-test-' + 
 const sample = path.join(externalWorkspace, 'mcp-smoke-test.txt');
 const smokePort = 39473 + (process.pid % 500);
 const smokeScreenToken = 'smoke-test-screen-token-0123456789abcdef';
-const bridgeEnv = { ...process.env, TUNNEL_DASHBOARD_DATA_DIR: path.join(os.tmpdir(), 'remote-bridge-smoke-data-' + process.pid), TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE: '', TUNNEL_DASHBOARD_STARTUP_ID: '', TUNNEL_DASHBOARD_SKIP_HANDOVER: '1', TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER: '1', TUNNEL_DASHBOARD_CLAUDE_HTTP: '0', TUNNEL_DASHBOARD_SCREEN_STREAM_PORT: String(smokePort), TUNNEL_DASHBOARD_SCREEN_TOKEN: smokeScreenToken, TUNNEL_DASHBOARD_CONTROL_INPUT_GUARD: '1' };
+const bridgeEnv = { ...process.env, TUNNEL_DASHBOARD_DATA_DIR: path.join(os.tmpdir(), 'remote-bridge-smoke-data-' + process.pid), TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE: '', TUNNEL_DASHBOARD_STARTUP_ID: '', TUNNEL_DASHBOARD_SKIP_HANDOVER: '1', TUNNEL_DASHBOARD_SKIP_EDGE_LISTENER: '1', TUNNEL_DASHBOARD_CLAUDE_HTTP: '0', TUNNEL_DASHBOARD_SCREEN_STREAM_PORT: String(smokePort), TUNNEL_DASHBOARD_SCREEN_TOKEN: smokeScreenToken, TUNNEL_DASHBOARD_CONTROL_INPUT_GUARD: '1', TUNNEL_DASHBOARD_NATIVE_CAPTURE: '0' };
 delete bridgeEnv.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL;
 const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(root, 'index.mjs')], cwd: root, env: bridgeEnv });
 const client = new Client({ name: 'remote-bridge-smoke-test', version: '1.0.0' });

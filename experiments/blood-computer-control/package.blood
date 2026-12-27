@@ -1,0 +1,12 @@
+﻿Package {
+ name: "td_blood_control"
+ version: "0.1.0"
+ entry: "td_blood_control.main"
+ ffi: Ffi {
+  symbols: ["td_control_serve"]
+  windows: Link {
+   c_sources: ["computer_control.c"]
+   libs: ["user32", "kernel32", "ws2_32"]
+  }
+ }
+}

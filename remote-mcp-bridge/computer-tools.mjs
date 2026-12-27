@@ -12,7 +12,7 @@ function isControlCancellation(error) {
   return /user (?:has taken control|took control)|action cancelled: user took control/i.test(String(error?.message || error));
 }
 
-export function registerComputerTools({ server, z, desktopAction, fs, os, enabled = true, screenStream = null, captureJpeg = null, control = null }) {
+export function registerComputerTools({ server, z, desktopAction, fs, os, enabled = true, screenStream = null, captureJpeg = null, control = null, bloodApi = null }) {
   if (!enabled) return { enabled: false };
   const controlApi = control || {
     status: () => ({ owner: 'NONE', generation: 0, changedAt: null, reason: '', lastUserInputAt: null, sessionActive: false, guardActive: false }),
@@ -69,7 +69,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
 
   // Runs an interactive desktop action. With feedback=true it also captures the screen before and after
   // the action and reports whether the pixels changed, so the client does not need a separate screenshot.
-  const runDesktopAction = async (label, actionName, options, feedback, format = value => value) => {
+  const runDesktopAction = async (label, actionName, options, feedback, format = value => value, execute = null) => {
     const startedAt = Date.now();
     const record = { action: label, status: 'working', startedAt: new Date(startedAt).toISOString() };
     let actionAttempted = false;
@@ -79,16 +79,18 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       requireSession();
       controlApi.ensureAiAllowed();
       if (!feedback) {
-        const output = await desktopAction(actionName, options);
+        const output = await (execute || desktopAction)(actionName, options);
         record.status = 'success';
         record.durationMs = Date.now() - startedAt;
-        return textResult(format(output));
+        const formatted = format(output);
+        const asText = typeof formatted === 'string' || formatted instanceof String ? String(formatted) : null;
+        return textResult(asText !== null && output && output.source ? asText + ' [source: ' + output.source + ']' : formatted);
       }
       const before = await grabJpeg();
       const beforeHash = hashFrame(before);
       const actionStarted = Date.now();
       actionAttempted = true;
-      const output = await desktopAction(actionName, options);
+      const output = await (execute || desktopAction)(actionName, options);
       actionCompleted = true;
       const actionMs = Date.now() - actionStarted;
       // Give the UI a short moment to repaint before comparing frames.
@@ -101,7 +103,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       record.status = 'success';
       record.changed = hash !== beforeHash;
       record.durationMs = Date.now() - startedAt;
-      return imageResult({ status: 'success', action: label, ok: true, changed: record.changed, verification: { status: record.changed ? 'visual_change_detected' : 'no_visual_change', method: 'frame_hash', semantic: false }, beforeHash, hash, actionMs, durationMs: record.durationMs, frameBytes: after.length, output: format(output) }, after, true);
+      return imageResult({ status: 'success', action: label, ok: true, changed: record.changed, verification: { status: record.changed ? 'visual_change_detected' : 'no_visual_change', method: 'frame_hash', semantic: false }, beforeHash, hash, actionMs, durationMs: record.durationMs, frameBytes: after.length, output: format(output), source: output && output.source, bloodError: output && output.bloodError }, after, true);
     } catch (error) {
       const timedOut = /timed out/i.test(String(error?.message || error));
       record.status = isControlCancellation(error) ? 'cancelled' : actionCompleted ? 'verification_failed' : timedOut ? 'timeout' : 'failed';
@@ -110,7 +112,24 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       return errorResult(error);
     }
   };
-  const feedbackParam = { feedback: z.boolean().default(false) };
+  // Returns an executor for one action. Blood is preferred; a Blood failure falls back to legacy.
+  const runInteractive = (actionName, options) => async (name, opts) => {
+    const legacyFallback = async bloodError => {
+      const output = await desktopAction(name, opts);
+      return Object.assign(new String(output), { source: 'legacy', bloodError });
+    };
+    if (!bloodApi) return legacyFallback('Blood API unavailable');
+    let blood;
+    try { blood = await (typeof bloodApi === 'function' ? bloodApi() : bloodApi); }
+    catch (error) { return legacyFallback(String(error?.message || error)); }
+    if (!blood?.enabled || !blood.run) return legacyFallback(String(blood?.error || 'Blood worker unavailable'));
+    try {
+      return await blood.run(name, opts);
+    } catch (error) {
+      // Fail closed on Blood, then fall back to legacy and report the actual path.
+      return legacyFallback(String(error?.message || error));
+    }
+  };  const feedbackParam = { feedback: z.boolean().default(false) };
 
   server.registerTool('computer_start', {
     description: 'Start an explicit Computer Use session. Required before calling computer control tools. Captures the currently foreground application window so it can be restored when the session ends.',
@@ -224,31 +243,31 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     description: 'Click a coordinate. Defaults to screenshot coordinates from computer_screenshot (maximum width 1648px); set coordinateSpace=physical for legacy physical pixels.',
     inputSchema: z.object({ x: z.number().int(), y: z.number().int(), coordinateSpace: z.enum(['screenshot', 'physical']).default('screenshot'), button: z.enum(['left', 'right', 'middle']).default('left'), ...feedbackParam }),
     annotations: { destructiveHint: true, openWorldHint: false }
-  }, async ({ x, y, coordinateSpace, button, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; return runDesktopAction('computer_click', 'Click', { ...point, button }, feedback); });
+  }, async ({ x, y, coordinateSpace, button, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = runInteractive('Click', { ...point, button }); return runDesktopAction('computer_click', 'Click', { ...point, button }, feedback, v => v, execute); });
 
   server.registerTool('computer_move', {
     description: 'Move the pointer to a coordinate. Defaults to screenshot coordinates from computer_screenshot; set coordinateSpace=physical for physical pixels.',
     inputSchema: z.object({ x: z.number().int(), y: z.number().int(), coordinateSpace: z.enum(['screenshot', 'physical']).default('screenshot'), ...feedbackParam }),
     annotations: { destructiveHint: true, openWorldHint: false }
-  }, async ({ x, y, coordinateSpace, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; return runDesktopAction('computer_move', 'Move', point, feedback); });
+  }, async ({ x, y, coordinateSpace, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = runInteractive('Move', point); return runDesktopAction('computer_move', 'Move', point, feedback, v => v, execute); });
 
   server.registerTool('computer_scroll', {
     description: 'Scroll at a coordinate. Defaults to screenshot coordinates from computer_screenshot; set coordinateSpace=physical for physical pixels. Positive delta scrolls up.',
     inputSchema: z.object({ x: z.number().int(), y: z.number().int(), coordinateSpace: z.enum(['screenshot', 'physical']).default('screenshot'), delta: z.number().int().min(-20).max(20), ...feedbackParam }),
     annotations: { destructiveHint: true, openWorldHint: false }
-  }, async ({ x, y, coordinateSpace, delta, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; return runDesktopAction('computer_scroll', 'Scroll', { ...point, delta }, feedback); });
+  }, async ({ x, y, coordinateSpace, delta, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = runInteractive('Scroll', { ...point, delta }); return runDesktopAction('computer_scroll', 'Scroll', { ...point, delta }, feedback, v => v, execute); });
 
   server.registerTool('computer_type', {
     description: 'Paste text into the currently focused Windows control using the clipboard. Set feedback=true to also report whether the screen changed.',
     inputSchema: z.object({ text: z.string().max(10000), ...feedbackParam }),
     annotations: { destructiveHint: true, openWorldHint: false }
-  }, async ({ text, feedback }) => runDesktopAction('computer_type', 'TypeText', { text }, feedback));
+  }, async ({ text, feedback }) => { const execute = runInteractive('TypeText', { text }); return runDesktopAction('computer_type', 'TypeText', { text }, feedback, v => v, execute); });
 
   server.registerTool('computer_keypress', {
     description: 'Send a Windows SendKeys sequence to the focused application, e.g. {ENTER}, ^l, or %({TAB}). Set feedback=true to also report whether the screen changed.',
     inputSchema: z.object({ keys: z.string().min(1).max(100), ...feedbackParam }),
     annotations: { destructiveHint: true, openWorldHint: false }
-  }, async ({ keys, feedback }) => runDesktopAction('computer_keypress', 'KeyPress', { key: keys }, feedback));
+  }, async ({ keys, feedback }) => { const execute = runInteractive('KeyPress', { key: keys }); return runDesktopAction('computer_keypress', 'KeyPress', { key: keys }, feedback, v => v, execute); });
 
   server.registerTool('computer_drag', {
     description: 'Drag between coordinates. Defaults to screenshot coordinates from computer_screenshot; set coordinateSpace=physical for physical pixels.',

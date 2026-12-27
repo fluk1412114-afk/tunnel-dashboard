@@ -221,7 +221,7 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
         state.lastCaptureError = 'Native capture process exited (' + code + ', ' + signal + '); using legacy capture.';
         process.stderr.write('[remote] ' + state.lastCaptureError + '\n');
         void stopNativeWorker();
-        if (state.active && (subscribers.size > 0 || state.background)) scheduleTick(0);
+        if (state.active && subscribers.size > 0) scheduleTick(0);
       });
     } catch (error) {
       nativeStarting = false;
@@ -230,7 +230,7 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
       state.lastCaptureError = 'Native capture unavailable: ' + String(error?.message || error).slice(0, 240);
       process.stderr.write('[remote] ' + state.lastCaptureError + '\n');
       if (nativeChild || nativeIpc) await stopNativeWorker();
-      if (state.active && (subscribers.size > 0 || state.background)) scheduleTick(0);
+      if (state.active && subscribers.size > 0) scheduleTick(0);
     }
   }
 
@@ -239,7 +239,7 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
     state.lastCaptureError = 'Native capture failed; using legacy capture: ' + String(error?.message || error).slice(0, 200);
     process.stderr.write('[remote] ' + state.lastCaptureError + '\n');
     void stopNativeWorker();
-    if (state.active && (subscribers.size > 0 || state.background)) scheduleTick(0);
+    if (state.active && subscribers.size > 0) scheduleTick(0);
   }
 
   function snapshot() {
@@ -256,7 +256,10 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
     if (!subscribers.delete(sub)) return;
     clearTimeout(sub.maxTimer);
     if (!sub.res.writableEnded && !sub.res.destroyed) sub.res.end();
-    if (subscribers.size === 0 && !state.background) stopLoop();
+    if (subscribers.size === 0) {
+      stopLoop();
+      void stopNativeWorker();
+    }
   }
 
   function sendFrame(sub, frame) {
@@ -326,12 +329,12 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
   }
 
   function scheduleTick(delay) {
-    if (timer || !state.active || nativeMode || nativeStarting || (subscribers.size === 0 && !state.background)) return;
+    if (timer || !state.active || nativeMode || nativeStarting || subscribers.size === 0) return;
     const interval = Math.max(66, Math.round(1000 / state.fps));
     const startedAt = Date.now();
     timer = setTimeout(async () => {
       timer = null;
-      if (!state.active || (subscribers.size === 0 && !state.background)) return;
+      if (!state.active || subscribers.size === 0) return;
       // Yield the single worker queue to interactive input so stream frames never delay clicks or keys.
       if (isBusy()) { scheduleTick(interval); return; }
       try { await captureAndBroadcast(); } catch { }
@@ -352,10 +355,11 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
     state.maxWidth = Math.min(3840, Math.max(160, maxWidth ?? 1648));
     lastHash = null;
     nativeRawEncoded = false;
-    // Dashboard Settings choice (default native); env override keeps tests deterministic.
-    if (nativeCaptureEnabled(dataRoot)) void startNativeWorker();
+    // Native capture runs only for live MJPEG streaming. Background perception for a Computer Use session captures on demand, so no continuous GPU/CPU work happens while idle.
+    if (background) void stopNativeWorker();
+    else if (nativeCaptureEnabled(dataRoot)) void startNativeWorker();
     else void stopNativeWorker();
-    if (subscribers.size > 0 || state.background) scheduleTick();
+    if (subscribers.size > 0) scheduleTick();
     return snapshot();
   }
 
@@ -448,6 +452,7 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
       subscribers.add(sub);
       response.on('close', () => endSubscriber(sub));
       response.on('error', () => endSubscriber(sub));
+      if (!nativeMode && !nativeStarting && nativeCaptureEnabled(dataRoot)) void startNativeWorker();
       latest();
       const interval = Math.max(66, Math.round(1000 / state.fps));
       const age = state.lastFrameAt ? Date.now() - Date.parse(state.lastFrameAt) : Infinity;

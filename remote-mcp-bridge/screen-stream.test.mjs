@@ -28,15 +28,18 @@ const stream = await startScreenStream({
   isBusy: () => false
 });
 try {
-  const started = stream.start({ fps: 10, quality: 40, maxWidth: 640, background: true });
+  const started = stream.start({ fps: 10, quality: 40, maxWidth: 640, background: false });
   assert.equal(started.active, true);
-  assert.equal(started.background, true);
-  await new Promise(resolve => setTimeout(resolve, 380));
+  assert.equal(started.background, false);
+  // On-demand capture: drive captures explicitly (no continuous background loop).
+  await stream.refresh().catch(() => {});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await stream.refresh().catch(() => {});
   const latest = stream.latest();
-  assert.ok(latest, 'background capture should produce a frame without subscribers');
+  assert.ok(latest, 'on-demand capture should produce a frame');
   assert.ok(latest.frame.length > 0);
   assert.ok(latest.ageMs < 500);
-  assert.ok(captures >= 2, 'background capture should continuously refresh frames');
+  assert.ok(captures >= 2, 'refresh should capture new frames');
   const snapshot = stream.snapshot();
   assert.equal(snapshot.captureErrors, 1, 'capture failures should be counted');
   assert.equal(snapshot.lastCaptureError, null, 'a successful capture should clear the last error');
@@ -49,7 +52,7 @@ try {
   assert.ok(captures >= beforeRefresh + 1, 'refresh should capture a new frame immediately');
   assert.ok(refreshed.ageMs < 100);
   captureDelayMs = 110;
-  await new Promise(resolve => setTimeout(resolve, 520));
+  for (let i = 0; i < 4; i++) { await stream.refresh().catch(() => {}); await new Promise(resolve => setTimeout(resolve, 20)); }
   const adaptiveSnapshot = stream.snapshot();
   assert.ok(adaptiveSnapshot.fps < adaptiveSnapshot.targetFps, 'adaptive FPS should reduce capture rate when capture latency exceeds the frame budget');
   assert.equal(adaptiveSnapshot.adaptiveFps, true);

@@ -6,6 +6,8 @@ $BuildRoot = Join-Path $ProjectRoot '.portable-build'
 $DistDir = Join-Path $ProjectRoot 'dist'
 $BuildStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $PackageDir = Join-Path $BuildRoot "TunnelDashboard-$BuildStamp"
+# Pinned production native capture binary; update together with experiments/README.md.
+$ExpectedNativeCaptureSha256 = '4213883F93832FD2D8CFF0F833B8CC4B2D867FB9B8D1288EF721493F0A54288E'
 $LockPath = Join-Path $BuildRoot 'build.lock'
 $lockStream = $null
 $ownsLock = $false
@@ -61,6 +63,9 @@ try {
         (Join-Path $ProjectRoot '.agents'),
         (Join-Path $ProjectRoot '.portable-build'),
         (Join-Path $ProjectRoot 'dist'),
+        # Build backups and the separate source clone are not part of the shipped app.
+        (Join-Path $ProjectRoot '_archive'),
+        (Join-Path $ProjectRoot 'Tunnel Dashboard (TD) BLOOD'),
         (Join-Path $ProjectRoot 'node_modules'),
         (Join-Path $ProjectRoot 'apps/desktop/node_modules'),
         (Join-Path $ProjectRoot 'apps/desktop/dist'),
@@ -71,6 +76,13 @@ try {
     $copyArgs = @($ProjectRoot,$PackageDir,'/E','/COPY:DAT','/DCOPY:DAT','/R:1','/W:1','/NFL','/NDL','/NJH','/NJS','/NP','/XD') + $excludedDirectories + @('/XF','API_KEY.txt','.env','.env.*')
     & $robocopy.Source @copyArgs
     if ($LASTEXITCODE -ge 8) { throw "Project staging copy failed with robocopy exit code $LASTEXITCODE." }
+
+    $stagedNativeExe = Join-Path $PackageDir 'experiments/blood-native-capture/live-service/td-native-live.exe'
+    if (-not (Test-Path -LiteralPath $stagedNativeExe)) { throw 'Native capture executable is missing from the staging directory.' }
+    $stagedNativeHash = (Get-FileHash -LiteralPath $stagedNativeExe -Algorithm SHA256).Hash
+    if ($stagedNativeHash -ne $ExpectedNativeCaptureSha256) {
+        throw "Native capture executable hash mismatch: expected $ExpectedNativeCaptureSha256, got $stagedNativeHash"
+    }
 
     foreach ($generatedPath in @(
         'apps/desktop/node_modules',
@@ -136,7 +148,7 @@ try {
         'node_modules\\@modelcontextprotocol\\client\\package.json',
         'node_modules\\@modelcontextprotocol\\server\\package.json',
         'node_modules\\zod\\package.json',
-                'node_modules\\jpeg-js\\package.json',
+                        'node_modules\\jpeg-js\\package.json',
         'node_modules\\typescript-language-server\\package.json'
     )) {
         if (-not (Test-Path (Join-Path $stagedBridge $requiredDependency))) {
@@ -200,8 +212,8 @@ try {
             'remote-mcp-bridge/node_modules/@modelcontextprotocol/server/package.json',
             'remote-mcp-bridge/node_modules/zod/package.json',
             'remote-mcp-bridge/native-capture-ipc.mjs',
-                        'remote-mcp-bridge/node_modules/jpeg-js/package.json',
-            'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
+            'remote-mcp-bridge/node_modules/jpeg-js/package.json',
+            'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
             'experiments/blood-native-capture/live-service/td-native-live.exe'
         )) {
             if ($required -notin $names) { throw "Required package file is missing: $required" }

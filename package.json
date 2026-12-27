@@ -5,6 +5,6 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test multi-tunnel.test.mjs live-reasoning.test.mjs incremental-jsonl.test.mjs ai-settings.test.mjs ai-collaboration.test.mjs log-rotation.test.mjs ai-reasoning-switch.test.mjs serena-process-detection.test.mjs spawn-guard.test.mjs mcp-status.test.mjs bridge-readiness.test.mjs && node native-capture-setting.test.mjs && node native-frame-pipeline.test.mjs"
+    "test": "node --test tests/multi-tunnel.test.mjs tests/live-reasoning.test.mjs tests/incremental-jsonl.test.mjs tests/ai-settings.test.mjs tests/ai-collaboration.test.mjs tests/log-rotation.test.mjs tests/ai-reasoning-switch.test.mjs tests/serena-process-detection.test.mjs tests/spawn-guard.test.mjs tests/mcp-status.test.mjs tests/bridge-readiness.test.mjs && node tests/native-capture-setting.test.mjs && node tests/native-frame-pipeline.test.mjs"
   }
 }

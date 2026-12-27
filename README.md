@@ -1,49 +1,77 @@
+<div align="center">
+
 # Tunnel Dashboard (TD)
 
-**Tunnel Dashboard (TD)** คือโปรแกรมสำหรับจัดการ OpenAI Tunnel, Remote MCP Bridge และ Serena บน Windows จากหน้า Dashboard เดียว
+**จัดการ Tunnel, Remote MCP และเครื่องมือบน Windows ได้จากจุดเดียว**
 
-## ความสามารถหลัก
+แดชบอร์ดสำหรับดูแลการเชื่อมต่อ จัดการหลาย Tunnel และติดตามการทำงานของ MCP Bridge ได้สะดวกในหน้าเดียว
 
-- **จัดการ Tunnel:** ดูสถานะ เริ่ม หยุด และเริ่มการเชื่อมต่อใหม่
-- **Multi-Tunnel:** เพิ่ม Tunnel ได้หลายชุด แต่ละชุดมี Tunnel ID, API Key, Profile, Port และ Process แยกจากกัน
-- **จัดการ Serena:** ติดตั้งหรืออัปเดต uv และ Serena พร้อมกำหนด Workspace สำหรับโปรเจกต์
-- **Remote MCP Bridge:** เชื่อมต่อเครื่องมือในเครื่องและ Serena ผ่าน MCP
-- **ควบคุม Microsoft Edge:** ใช้ส่วนขยาย Edge ที่จับคู่กับ Bridge เพื่อดูแท็บ อ่านหน้าเว็บ คลิก และกรอกข้อความ
-- **Usage Monitor และ Live Log:** ดูการเรียกใช้ MCP เครื่องมือที่ทำงาน ผลลัพธ์ และสถิติการใช้งานโดยประมาณ
-- **Auto Reconnect และ Watchdog:** ช่วยตรวจสุขภาพและกู้คืน Dashboard หรือ Tunnel เมื่อพบปัญหาตามเงื่อนไขที่กำหนด
+[เริ่มต้นใช้งาน](#-เริ่มต้นใช้งาน) · [ความสามารถ](#-ความสามารถ) · [คู่มือ](#-เอกสารเพิ่มเติม) · [GitHub Releases](https://github.com/fluk1412114-afk/tunnel-dashboard/releases)
 
-## ติดตั้งและเริ่มใช้งาน
+![Platform](https://img.shields.io/badge/Platform-Windows%20x64-2563eb?style=for-the-badge&logo=windows&logoColor=white)
+![Node.js](https://img.shields.io/badge/Runtime-Node.js%2022-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
+![MCP](https://img.shields.io/badge/Integration-Remote%20MCP-7c3aed?style=for-the-badge)
+
+</div>
+
+---
+
+## ✨ ภาพรวม
+
+Tunnel Dashboard (TD) ช่วยให้คุณจัดการ OpenAI Tunnel, Remote MCP Bridge และ Serena บน Windows โดยไม่ต้องสลับไปมาหลายหน้าต่าง
+
+เหมาะสำหรับผู้ที่ต้องการเชื่อมต่อเครื่องมือในเครื่องเข้ากับระบบ AI พร้อมดูสถานะและประวัติการทำงานได้อย่างชัดเจน
+
+## 🚀 ความสามารถ
+
+| ความสามารถ | รายละเอียด |
+|---|---|
+| **Tunnel Control** | ตรวจสอบสถานะ เริ่ม หยุด และเชื่อมต่อใหม่ |
+| **Multi-Tunnel** | จัดการ Tunnel หลายชุด โดยแยก ID, API Key, Profile, Port และ Process |
+| **Remote MCP Bridge** | เชื่อมต่อเครื่องมือในเครื่องและ Serena ผ่าน MCP |
+| **Serena Manager** | ติดตั้งหรืออัปเดต uv และ Serena พร้อมกำหนด Workspace |
+| **Microsoft Edge** | เชื่อมต่อส่วนขยาย Edge เพื่อดูแท็บ อ่านหน้าเว็บ คลิก และกรอกข้อความ |
+| **Usage Monitor** | ดูสถิติการเรียกใช้เครื่องมือและ Token โดยประมาณ |
+| **Live Log** | ติดตามกิจกรรมและผลการทำงานของเครื่องมือแบบต่อเนื่อง |
+| **Auto Reconnect / Watchdog** | ช่วยตรวจสอบและกู้คืนการเชื่อมต่อเมื่อเกิดปัญหาตามเงื่อนไขของระบบ |
+
+## 🧭 เริ่มต้นใช้งาน
 
 1. ดาวน์โหลดไฟล์ ZIP รุ่นล่าสุดจาก [GitHub Releases](https://github.com/fluk1412114-afk/tunnel-dashboard/releases)
-2. แตกไฟล์ ZIP ไว้ในโฟลเดอร์ที่ต้องการ และเก็บไว้ที่เดิม
-3. เปิดไฟล์ `Start-Dashboard.bat`
-4. เปิดหน้า Dashboard ที่ [http://127.0.0.1:3211/ui](http://127.0.0.1:3211/ui)
-5. เข้า **Overview + Settings** แล้วตั้งค่า Tunnel ID และ OpenAI API Key
-6. ติดตั้ง uv และ Serena หากยังไม่มี จากนั้นกำหนด Workspace ตามต้องการ
-7. กด **Start Tunnel** และรอจนสถานะพร้อมใช้งาน
+2. แตกไฟล์ไว้ในโฟลเดอร์ที่ต้องการ และใช้งานจากโฟลเดอร์เดิม
+3. เปิด `Start-Dashboard.bat`
+4. เปิด Dashboard: [http://127.0.0.1:3211/ui](http://127.0.0.1:3211/ui)
+5. ไปที่ **Overview + Settings** แล้วตั้งค่า Tunnel ID และ OpenAI API Key
+6. ติดตั้ง uv และ Serena หากต้องการใช้งาน พร้อมกำหนด Workspace
+7. กด **Start Tunnel** แล้วตรวจสอบสถานะการเชื่อมต่อ
 
-ไฟล์ Portable Release มี Node.js และ Bridge dependencies รวมอยู่แล้ว จึงไม่ต้องติดตั้ง Node.js แยกบนเครื่องที่ใช้งาน
+> **หมายเหตุ:** Portable Release รวม Node.js และ Bridge dependencies ไว้แล้ว ไม่จำเป็นต้องติดตั้ง Node.js แยกบนเครื่องที่ใช้รันโปรแกรม
 
-## ใช้งาน Multi-Tunnel
+## 🔀 จัดการหลาย Tunnel
 
-1. ไปที่ **Overview + Settings**
-2. กรอกชื่อ Tunnel, Tunnel ID และ API Key ในส่วน Multi-Tunnel
+1. เปิดหน้า **Overview + Settings**
+2. กรอกชื่อ Tunnel, Tunnel ID และ API Key ในส่วน **Multi-Tunnel**
 3. กด **เพิ่ม Tunnel**
-4. กดเริ่มหรือหยุดจากการ์ดของ Tunnel ที่ต้องการ
+4. ใช้ปุ่มบนการ์ดเพื่อเริ่มหรือหยุด Tunnel ที่ต้องการ
 
-แต่ละ Tunnel จัดเก็บข้อมูลและ Credential แยกกัน การหยุด Tunnel หนึ่งจะไม่สั่งหยุด Tunnel อื่น
+แต่ละ Tunnel มีการตั้งค่าและ Credential แยกจากกัน การหยุด Tunnel หนึ่งจะไม่สั่งหยุด Tunnel อื่น
 
-## ความปลอดภัยและข้อมูลในเครื่อง
+## 🔐 ความปลอดภัยและข้อมูล
 
-- Dashboard เปิดให้เข้าถึงเฉพาะเครื่องนี้ที่ `127.0.0.1:3211`
-- API Key ถูกเข้ารหัสด้วย Windows DPAPI และผูกกับเครื่อง Windows ที่บันทึกคีย์
-- ไม่ควรส่งต่อ API Key, ไฟล์ Credential หรือ Tunnel Profile ที่ตั้งค่าแล้วให้ผู้อื่น
+- Dashboard เปิดให้เข้าถึงจากเครื่องนี้เท่านั้นผ่าน `127.0.0.1:3211`
+- API Key เข้ารหัสด้วย **Windows DPAPI** และผูกกับ Windows เครื่องที่บันทึกคีย์
+- อย่าแชร์ API Key, Credential หรือ Tunnel Profile ที่ตั้งค่าแล้ว
 - ข้อมูลตั้งค่า ประวัติ Usage และ Log เก็บไว้ในโฟลเดอร์ผู้ใช้ของ Windows ไม่ได้เก็บไว้ใน GitHub
-- เมื่ออัปเดตโปรแกรม ให้แทนที่เฉพาะไฟล์โปรแกรม และอย่าลบโฟลเดอร์ข้อมูลใน `%APPDATA%\TunnelDashboard`, `%APPDATA%\tunnel-client` หรือ `%LOCALAPPDATA%\TunnelDashboard`
+- เมื่อติดตั้งเวอร์ชันใหม่ อย่าลบโฟลเดอร์ข้อมูลเหล่านี้:
+  - `%APPDATA%\TunnelDashboard`
+  - `%APPDATA%\tunnel-client`
+  - `%LOCALAPPDATA%\TunnelDashboard`
 
-## สำหรับนักพัฒนา
+## 🛠️ สำหรับนักพัฒนา
 
-ต้องมี Node.js 22 LTS หรือรุ่นใหม่ที่โครงการรองรับ แล้วรันคำสั่ง:
+**สิ่งที่ต้องมี:** Node.js 22 LTS หรือรุ่นใหม่ที่โครงการรองรับ
+
+ติดตั้ง Bridge dependencies และเริ่มระบบ:
 
 ```powershell
 npm ci --prefix remote-mcp-bridge
@@ -68,7 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Build-Portable.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\Build-Desktop.ps1
 ```
 
-## คู่มือเพิ่มเติม
+## 📚 เอกสารเพิ่มเติม
 
 - [คู่มือติดตั้งและใช้งานภาษาไทย](docs/MULTI-TUNNEL-USER-GUIDE.md)
 - [โครงสร้างโปรเจกต์](docs/PROJECT-STRUCTURE.md)
@@ -77,4 +105,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Build-Desktop.ps1
 
 ---
 
-**ระบบรองรับ Windows x64** และต้องเชื่อมต่ออินเทอร์เน็ตเพื่อใช้งานบริการ OpenAI
+<div align="center">
+
+**Tunnel Dashboard (TD)** · Windows x64
+
+หากพบปัญหาหรือมีข้อเสนอแนะ สามารถเปิด [Issue](https://github.com/fluk1412114-afk/tunnel-dashboard/issues) ได้ที่ GitHub
+
+</div>

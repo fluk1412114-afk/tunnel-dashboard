@@ -10,7 +10,7 @@
 
 ![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)
 ![Node.js 22](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
-![Remote MCP](https://img.shields.io/badge/Remote-MCP-6C5CE7)
+![MCP](https://img.shields.io/badge/MCP-Remote%20MCP-6C5CE7.svg)
 
 </div>
 

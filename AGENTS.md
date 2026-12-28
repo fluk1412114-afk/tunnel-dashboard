@@ -50,6 +50,16 @@ Never cut: validation at trust boundaries, error handling that prevents data los
 - If an architectural change could break shared-UI behavior, explain the impact and obtain approval before proceeding.
 - Target outcome: implement the UI once and have it work in both Web Dashboard and Windows Desktop App.
 
+### Approved Obsidian Clay Glass Design System
+
+- Use `Design-ClayGlass.md` as the primary UI design system. Preserve the shared web and desktop UI.
+- Keep Obsidian Prism 70% and Clay 30%. Prioritize readable, practical dashboard layouts.
+- Use the exact light and dark color tokens in the design system. Keep nested cards, tables, and controls in the same warm or smoked palette.
+- Use matte clay surfaces, soft shadows, 32px cards, 24px panels, 18px inputs, and pill buttons.
+- Reserve frosted glass for navigation and floating elements. Limit spectral color to thin rims and hover effects.
+- Keep theme transitions at 600ms and respect reduced motion. Preserve meaningful status colors and visible keyboard focus.
+- Check all four dashboard tabs in both themes when changing shared styles. Check nested surfaces for mismatched white or cool gray fills.
+
 ### Project Change and Safety Expectations
 - Prefer the smallest complete change and follow the existing project architecture and conventions.
 - Inspect existing files and behavior before editing; preserve existing functionality, IDs, event handlers, integrations, and user data unless the task explicitly requires changing them.

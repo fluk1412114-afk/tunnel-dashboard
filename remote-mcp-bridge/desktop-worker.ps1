@@ -19,6 +19,9 @@ public static class RemoteBridgeNative {
   public static readonly UIntPtr TdTagPtr = new UIntPtr(TdTag);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -69,7 +72,14 @@ public static class RemoteBridgeNative {
       GetWindowThreadProcessId(hWnd, out processId);
       string name;
       if (!names.TryGetValue(processId, out name)) name = "";
-      windows.Add(new string[] { processId.ToString(), name, text });
+      RECT rect;
+      int left = 0; int top = 0; int width = 0; int height = 0;
+      if (GetWindowRect(hWnd, out rect)) {
+        left = rect.Left; top = rect.Top;
+        width = rect.Right - rect.Left; height = rect.Bottom - rect.Top;
+      }
+      string state = IsIconic(hWnd) ? "minimized" : (IsZoomed(hWnd) ? "maximized" : "normal");
+      windows.Add(new string[] { hWnd.ToInt64().ToString(), processId.ToString(), name, text, left.ToString(), top.ToString(), width.ToString(), height.ToString(), state });
       return true;
     }, IntPtr.Zero);
     return windows.ToArray();
@@ -477,7 +487,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $output = @{ processId = $target.Id; processName = $target.ProcessName; title = $target.MainWindowTitle; focused = $true; maximized = $true } | ConvertTo-Json -Compress
       }
       'GetWindows' {
-        $windows = @([RemoteBridgeNative]::GetVisibleWindows() | ForEach-Object { @{ processId = [int]$_[0]; processName = [string]$_[1]; title = [string]$_[2] } } | Sort-Object { $_.processName })
+        $windows = @([RemoteBridgeNative]::GetVisibleWindows() | ForEach-Object {
+          if ($_.Length -ge 9) {
+            @{ handle = [long]$_[0]; processId = [int]$_[1]; processName = [string]$_[2]; title = [string]$_[3]; left = [int]$_[4]; top = [int]$_[5]; width = [int]$_[6]; height = [int]$_[7]; state = [string]$_[8]; visible = $true }
+          } else {
+            @{ processId = [int]$_[0]; processName = [string]$_[1]; title = [string]$_[2] }
+          }
+        } | Sort-Object { $_.processName })
         $output = ConvertTo-Json -InputObject $windows -Compress -Depth 5
       }
       'Move' {

@@ -2,6 +2,85 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DEFAULT_SCREENSHOT_MAX_WIDTH, getScreenshotGeometry, screenshotToPhysicalPoint } from './desktop-coordinates.mjs';
 import { isObservationAction } from './shared-control-policy.mjs';
+import { captureContext, findElement, verifyTargetBeforeAction } from './context-engine.mjs';
+
+// ── Phase 3: Outcome taxonomy ────────────────────────────────────────────────
+/**
+ * Standard outcome codes for action verification.
+ *   success_verified    — action completed and post-checks confirm expected state
+ *   success_unverified  — action completed but post-checks inconclusive
+ *   failed              — action did not complete
+ *   timeout             — action did not complete within the time limit
+ *   cancelled           — user took control or emergency stop
+ *   recovery_required   — post-checks found an unexpected state; manual review needed
+ */
+export const ACTION_OUTCOMES = Object.freeze({
+  SUCCESS_VERIFIED:   'success_verified',
+  SUCCESS_UNVERIFIED: 'success_unverified',
+  FAILED:             'failed',
+  TIMEOUT:            'timeout',
+  CANCELLED:          'cancelled',
+  RECOVERY_REQUIRED:  'recovery_required'
+});
+
+// Actions whose effects cannot be observed in the same screen state (send, pay, delete).
+// Frame-hash equality after these does NOT mean failure; re-attempting them is blocked.
+const NON_IDEMPOTENT_ACTIONS = new Set([
+  'SendEmail', 'SubmitForm', 'DeleteFile', 'DeleteRecord',
+  'Pay', 'Purchase', 'SendMessage', 'Upload', 'Publish'
+]);
+
+/** Classify an outcome from before/after UIA+foreground snapshots.
+ *  frameChanged: boolean — whether the frame hash changed
+ *  uiaDiff: object|null  — from diffUiaSnapshots
+ *  windowDiff: object    — { same: bool, before: obj, after: obj }
+ *  actionError: Error|null
+ */
+export function classifyOutcome({ frameChanged, uiaDiff, windowDiff, actionError, timedOut, cancelled }) {
+  if (cancelled) return ACTION_OUTCOMES.CANCELLED;
+  if (timedOut)  return ACTION_OUTCOMES.TIMEOUT;
+  if (actionError) return ACTION_OUTCOMES.FAILED;
+  // Meaningful UIA change detected => verified
+  if (uiaDiff?.changed) return ACTION_OUTCOMES.SUCCESS_VERIFIED;
+  // Frame changed but no UIA diff (pure visual app) => unverified but successful
+  if (frameChanged) return ACTION_OUTCOMES.SUCCESS_UNVERIFIED;
+  // No change at all — could still be correct (e.g. scrolled to end, already focused)
+  return ACTION_OUTCOMES.SUCCESS_UNVERIFIED;
+}
+
+/** Diff two minimal UIA snapshots (arrays of { name, type, automationId, bounds }).
+ *  Returns { changed: bool, added: number, removed: number, modified: number }. */
+export function diffUiaSnapshots(before, after) {
+  if (!Array.isArray(before) || !Array.isArray(after)) return { changed: false, added: 0, removed: 0, modified: 0 };
+  const key = el => `${el.type}|${el.automationId || el.name}`;
+  const beforeMap = new Map(before.map(el => [key(el), el]));
+  const afterMap  = new Map(after.map(el => [key(el), el]));
+  let added = 0; let removed = 0; let modified = 0;
+  for (const [k, el] of afterMap) {
+    if (!beforeMap.has(k)) added++;
+    else if (JSON.stringify(el.bounds) !== JSON.stringify(beforeMap.get(k).bounds)) modified++;
+  }
+  for (const k of beforeMap.keys()) { if (!afterMap.has(k)) removed++; }
+  return { changed: added + removed + modified > 0, added, removed, modified };
+}
+
+/** Extract a lightweight element list from a raw AccessibilityTree result for diffing. */
+export function extractUiaElements(rawTree) {
+  if (!rawTree) return [];
+  try {
+    const data = typeof rawTree === 'string' ? JSON.parse(rawTree) : rawTree;
+    const flat = [];
+    const walk = node => {
+      if (!node) return;
+      flat.push({ name: String(node.name || ''), type: String(node.controlType || node.type || ''), automationId: String(node.automationId || ''), bounds: node.bounds || null });
+      if (Array.isArray(node.children)) node.children.forEach(walk);
+    };
+    // Worker AccessibilityTree returns { nodes: [...] }; also accept a bare array or legacy { children }.
+    const roots = Array.isArray(data) ? data : (Array.isArray(data.nodes) ? data.nodes : [data]);
+    roots.forEach(walk);
+    return flat;
+  } catch { return []; }
+}
 
 function textResult(value) {
   return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] };
@@ -68,6 +147,150 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       ...(includeImage && frame ? [{ type: 'image', data: frame.toString('base64'), mimeType: 'image/jpeg' }] : [])
     ]
   });
+  const feedbackParam = { feedback: z.boolean().default(false) };
+  // Phase 4: normalize one window entry from any GetWindows shape
+  // (worker object {handle,processId,...,left,top,width,height,state}, 9-element array, or legacy 3-element array).
+  const normalizeWindowEntry = w => {
+    if (Array.isArray(w)) {
+      if (w.length >= 9) {
+        return { windowHandle: String(w[0]), processId: Number(w[1]), processName: String(w[2]), title: String(w[3]), bounds: { left: Number(w[4]), top: Number(w[5]), width: Number(w[6]), height: Number(w[7]) }, state: String(w[8]) };
+      }
+      if (w.length >= 3) return { processId: Number(w[0]), processName: String(w[1]), title: String(w[2]) };
+      return null;
+    }
+    if (w && typeof w === 'object') {
+      const base = { processId: Number(w.processId), processName: String(w.processName ?? ''), title: String(w.title ?? '') };
+      const handle = w.windowHandle ?? w.handle;
+      const hasBounds = ['left', 'top', 'width', 'height'].some(k => w[k] !== undefined);
+      if (handle === undefined && !hasBounds && !w.bounds && w.state === undefined) return base;
+      return {
+        ...base,
+        ...(handle !== undefined ? { windowHandle: String(handle) } : {}),
+        ...(hasBounds ? { bounds: { left: Number(w.left), top: Number(w.top), width: Number(w.width), height: Number(w.height) } } : (w.bounds ? { bounds: w.bounds } : {})),
+        ...(w.state !== undefined ? { state: String(w.state) } : {})
+      };
+    }
+    return null;
+  };
+  const normalizeWindows = raw => (Array.isArray(raw) ? raw.map(normalizeWindowEntry).filter(Boolean) : []);
+  server.registerTool('computer_get_windows', {
+    description: 'List visible top-level Windows applications with process IDs, window titles, bounds and state (normal/minimized/maximized). Phase 4: returns enriched window info when available.',
+    inputSchema: z.object({}),
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async () => {
+    try {
+      requireSession();
+      const raw = JSON.parse(await desktopAction('GetWindows'));
+      return textResult(normalizeWindows(raw));
+    }
+    catch (error) { return errorResult(error); }
+  });
+
+  // Phase 4: get enriched info about one specific window/process.
+  server.registerTool('computer_window_info', {
+    description: 'Get detailed window info for a specific process ID: handle, title, bounds, state (normal/minimized/maximized), foreground status and application identity.',
+    inputSchema: z.object({ processId: z.number().int().positive() }),
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async ({ processId }) => {
+    try {
+      requireSession();
+      const raw = JSON.parse(await desktopAction('GetWindows'));
+      const fgRaw = await desktopAction('GetForegroundWindow').catch(() => 'null');
+      const fg = JSON.parse(fgRaw);
+      const matched = normalizeWindows(raw).find(w => w.processId === processId) || null;
+      if (!matched) return textResult({ found: false, processId });
+      const isForeground = fg && Number(fg.processId) === processId;
+      return textResult({ found: true, ...matched, foreground: isForeground, foregroundPid: fg ? Number(fg.processId) : null });
+    } catch (error) { return errorResult(error); }
+  });
+
+  // Phase 1: unified context snapshot (frame availability + UIA + foreground + geometry).
+  // Optionally locate a UIA element and/or validate a target point before acting.
+  server.registerTool('computer_context', {
+    description: 'Capture a unified context snapshot: screen frame, UIA tree, foreground window, desktop geometry and warnings. Optionally locate a UIA element by selector, or validate a target point against screen bounds, covering UIA elements and expected foreground window before clicking.',
+    inputSchema: z.object({
+      includeFrame: z.boolean().default(false),
+      selector: z.object({ automationId: z.string().optional(), name: z.string().optional(), controlType: z.string().optional() }).optional(),
+      target: z.object({ x: z.number(), y: z.number(), expectedWindowHandle: z.string().optional() }).optional()
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async ({ includeFrame, selector, target }) => {
+    try {
+      requireSession();
+      let capturedFrame = null;
+      const snapshot = await captureContext({
+        captureFrame: includeFrame ? async () => { capturedFrame = await grabJpeg(); return capturedFrame; } : async () => null,
+        desktopAction
+      });
+      const payload = { ...snapshot };
+      if (selector) payload.elementMatch = findElement(snapshot, selector);
+      if (target) payload.targetCheck = verifyTargetBeforeAction(snapshot, { x: target.x, y: target.y }, target.expectedWindowHandle ?? null);
+      if (includeFrame && capturedFrame) return imageResult(payload, capturedFrame, true);
+      return textResult(payload);
+    } catch (error) { return errorResult(error); }
+  });
+
+  // Phase 4: focus a window and verify by pid match (not just title).
+  server.registerTool('computer_focus_verify', {
+    description: 'Focus a window by process ID and verify the result by confirming the foreground process ID matches — not just the window title. Safer than trusting a title match alone.',
+    inputSchema: z.object({ processId: z.number().int().positive(), ...feedbackParam }),
+    annotations: { destructiveHint: true, openWorldHint: false }
+  }, async ({ processId, feedback }) => {
+    try {
+      requireSession();
+      const token = captureControlToken();
+      controlApi.ensureAiAllowed(token);
+      const result = JSON.parse(await desktopAction('FocusWindow', { processId }, token.generation));
+      // Verify by pid match.
+      let verifiedPid = null;
+      let pidMatch = false;
+      try {
+        const fg = JSON.parse(await desktopAction('GetForegroundWindow'));
+        verifiedPid = Number(fg?.processId);
+        pidMatch = verifiedPid === processId;
+      } catch { }
+      const outcome = pidMatch ? ACTION_OUTCOMES.SUCCESS_VERIFIED : ACTION_OUTCOMES.SUCCESS_UNVERIFIED;
+      const payload = { status: 'success', action: 'computer_focus_verify', ok: true, processId, focusResult: result, verification: { outcome, pidMatch, verifiedPid } };
+      if (feedback) {
+        const after = await grabJpeg().catch(() => null);
+        if (after) return imageResult({ ...payload, frameBytes: after.length }, after, true);
+      }
+      return textResult(payload);
+    } catch (error) { return errorResult(error); }
+  });
+
+  // Phase 4: restore a minimized window.
+  server.registerTool('computer_restore_window', {
+    description: 'Restore a minimized or maximized window to its normal state by process ID, then verify the focus result.',
+    inputSchema: z.object({ processId: z.number().int().positive(), ...feedbackParam }),
+    annotations: { destructiveHint: true, openWorldHint: false }
+  }, async ({ processId, feedback }) => {
+    try {
+      requireSession();
+      const token = captureControlToken();
+      controlApi.ensureAiAllowed(token);
+      // Resolve the window handle by process ID; the worker RestoreWindow needs windowHandle.
+      const raw = JSON.parse(await desktopAction('GetWindows'));
+      const win = normalizeWindows(raw).find(w => w.processId === processId);
+      if (!win || !win.windowHandle) return textResult({ status: 'failed', action: 'computer_restore_window', ok: false, processId, outcome: ACTION_OUTCOMES.FAILED, error: `Window not found for process ${processId}.` });
+      const result = JSON.parse(await desktopAction('RestoreWindow', { windowHandle: win.windowHandle, processId, title: win.title }, token.generation));
+      let verifiedPid = null;
+      let pidMatch = false;
+      try {
+        const fg = JSON.parse(await desktopAction('GetForegroundWindow'));
+        verifiedPid = Number(fg?.processId);
+        pidMatch = verifiedPid === processId;
+      } catch { }
+      const outcome = pidMatch ? ACTION_OUTCOMES.SUCCESS_VERIFIED : ACTION_OUTCOMES.SUCCESS_UNVERIFIED;
+      const payload = { status: 'success', action: 'computer_restore_window', ok: true, processId, restoreResult: result, verification: { outcome, pidMatch, verifiedPid } };
+      if (feedback) {
+        const after = await grabJpeg().catch(() => null);
+        if (after) return imageResult({ ...payload, frameBytes: after.length }, after, true);
+      }
+      return textResult(payload);
+    } catch (error) { return errorResult(error); }
+  });
+
   const resetFeedback = () => { feedbackState.hash = null; feedbackState.at = 0; feedbackState.frameBytes = 0; feedbackState.action = null; };
 
   // Runs an interactive desktop action. With feedback=true it also captures the screen before and after
@@ -93,6 +316,10 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       }
       const before = await grabJpeg();
       const beforeHash = hashFrame(before);
+      // Phase 3: capture foreground window and UIA snapshot before the action.
+      let beforeFg = null; let beforeUia = [];
+      try { beforeFg = JSON.parse(await desktopAction('GetForegroundWindow')); } catch { }
+      try { beforeUia = extractUiaElements(await desktopAction('AccessibilityTree')); } catch { }
       if (!observation) controlApi.ensureAiAllowed(token);
       const actionStarted = Date.now();
       actionAttempted = true;
@@ -109,7 +336,14 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       record.status = 'success';
       record.changed = hash !== beforeHash;
       record.durationMs = Date.now() - startedAt;
-      return imageResult({ status: 'success', action: label, ok: true, changed: record.changed, verification: { status: record.changed ? 'visual_change_detected' : 'no_visual_change', method: 'frame_hash', semantic: false }, beforeHash, hash, actionMs, durationMs: record.durationMs, frameBytes: after.length, output: format(output), source: output && output.source, bloodError: output && output.bloodError }, after, true);
+      // Phase 3: capture after UIA + foreground, diff, classify outcome.
+      let afterFg = null; let afterUia = []; let uiaDiff = null; let windowDiff = { same: true, before: beforeFg, after: null };
+      try { afterFg = JSON.parse(await desktopAction('GetForegroundWindow')); } catch { }
+      try { afterUia = extractUiaElements(await desktopAction('AccessibilityTree')); } catch { }
+      uiaDiff = diffUiaSnapshots(beforeUia, afterUia);
+      windowDiff = { same: beforeFg?.processId === afterFg?.processId, before: beforeFg, after: afterFg };
+      const outcome = classifyOutcome({ frameChanged: record.changed, uiaDiff, windowDiff, actionError: null, timedOut: false, cancelled: false });
+      return imageResult({ status: 'success', action: label, ok: true, changed: record.changed, verification: { status: record.changed ? 'visual_change_detected' : 'no_visual_change', method: 'frame_hash_plus_uia', semantic: uiaDiff?.changed ?? false, outcome, uiaDiff, windowChanged: !windowDiff.same }, beforeHash, hash, actionMs, durationMs: record.durationMs, frameBytes: after.length, output: format(output), source: output && output.source, bloodError: output && output.bloodError }, after, true);
     } catch (error) {
       const timedOut = /timed out/i.test(String(error?.message || error));
       record.status = isControlCancellation(error) ? 'cancelled' : actionCompleted ? 'verification_failed' : timedOut ? 'timeout' : 'failed';
@@ -140,7 +374,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       // Fail closed on Blood, then fall back to legacy and report the actual path.
       return legacyFallback(String(error?.message || error));
     }
-  };  const feedbackParam = { feedback: z.boolean().default(false) };
+  };
 
   server.registerTool('computer_start', {
     description: 'Start an explicit Computer Use session. Required before calling computer control tools. Captures the currently foreground application window so it can be restored when the session ends.',
@@ -234,15 +468,6 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     inputSchema: z.object({ processId: z.number().int().positive().optional(), maxNodes: z.number().int().min(1).max(500).default(200), maxDepth: z.number().int().min(0).max(8).default(4) }),
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async ({ processId, maxNodes, maxDepth }) => runDesktopAction('computer_accessibility_tree', 'AccessibilityTree', { processId, maxNodes, maxDepth }, false, value => JSON.parse(value)));
-
-  server.registerTool('computer_get_windows', {
-    description: 'List visible top-level Windows applications with process IDs and window titles.',
-    inputSchema: z.object({}),
-    annotations: { readOnlyHint: true, openWorldHint: false }
-  }, async () => {
-    try { requireSession(); return textResult(JSON.parse(await desktopAction('GetWindows'))); }
-    catch (error) { return errorResult(error); }
-  });
 
   server.registerTool('computer_focus', {
     description: 'Bring a visible Windows application window to the foreground by its process ID. Use computer_get_windows to discover process IDs. Set feedback=true to also report whether the screen changed.',
@@ -580,6 +805,8 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     resetFeedback();
     controlApi.setSessionActive(false);
     try { stream().stop(); } catch { }
+    // Phase 2 integration: raise the process-wide safety-stop so the task planner also halts.
+    try { const { activateSafetyStop } = await import('./tasks.mjs'); activateSafetyStop('emergency_stop'); } catch { }
     return textResult({ stopped: true, ...controlApi.status(), sessionActive: false });
   });
 

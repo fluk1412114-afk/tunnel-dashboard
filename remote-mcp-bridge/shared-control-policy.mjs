@@ -14,3 +14,7 @@ export function isDesktopActionAllowed(owner, action) {
   // Observation must continue while the user owns interactive control.
   return isObservationAction(action) || owner !== 'USER';
 }
+
+// Re-export safety-gate helpers so callers that import shared-control-policy
+// get a single consistent entry point for all gating decisions.
+export { classifyRisk, requiresApproval } from './safety-gate.mjs';

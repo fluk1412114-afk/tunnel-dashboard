@@ -197,7 +197,13 @@ try {
   console.log('SYSTEM_INFO', 'PASS');
   const createExternal = await client.callTool({ name: 'create_directory', arguments: { path: externalWorkspace } });
   if (createExternal.isError) throw new Error('create_directory outside approved roots failed: ' + JSON.stringify(createExternal.content));
-  const write = await client.callTool({ name: 'write_file', arguments: { path: sample, content: 'REMOTE_BRIDGE_FILE_OK', overwrite: true } });
+  const downgradedApproval = await client.callTool({ name: 'safety_request_approval', arguments: { action: 'run_powershell', params: { command: 'Remove-Item -LiteralPath C:\\\\Temp\\\\td-test' }, riskLevel: 'HIGH' } });
+  if (!downgradedApproval.isError) throw new Error('safety gate accepted a downgraded approval level for a CRITICAL command');
+  const writeApproval = await client.callTool({ name: 'safety_request_approval', arguments: { action: 'write_file', params: { path: sample, content: 'REMOTE_BRIDGE_FILE_OK', overwrite: true }, target: sample, context: 'Bridge smoke test temporary file', riskLevel: 'HIGH', impact: 'Create or overwrite the temporary smoke-test file.' } });
+  if (writeApproval.isError) throw new Error('write_file approval request failed: ' + JSON.stringify(writeApproval.content));
+  const approvalToken = JSON.parse(writeApproval.content[0]?.text || '{}').tokenId;
+  if (!approvalToken) throw new Error('write_file approval token missing');
+  const write = await client.callTool({ name: 'write_file', arguments: { path: sample, content: 'REMOTE_BRIDGE_FILE_OK', overwrite: true, __approvalToken: approvalToken, __approvalTarget: sample, __approvalContext: 'Bridge smoke test temporary file' } });
   if (write.isError) throw new Error('write_file failed: ' + JSON.stringify(write.content));
   console.log('FILE_WRITE', 'PASS');
   const read = await client.callTool({ name: 'read_file', arguments: { path: sample } });

@@ -17,6 +17,8 @@ import { registerComputerTools } from './computer-tools.mjs';
 import { startBloodControlWorker } from './blood-control-ipc.mjs';
 import { dispatchSendKeys } from './sendkeys-to-virtual-keys.mjs';
 import { shouldYieldControlToUser, isDesktopActionAllowed, isObservationAction } from './shared-control-policy.mjs';
+import { configureAuditLog, registerSafetyGateTools, classifyRisk, requiresApproval, consumeApproval, auditLog, revokeAllApprovals, sanitizeGateParams } from './safety-gate.mjs';
+import { setControlCheckHook, activateSafetyStop, resetSafetyStop } from './tasks.mjs';
 import { startScreenStream } from './screen-stream.mjs';
 import { registerGoogleDriveTools } from './google-drive-tools.mjs';
 import { registerCodeTools } from './code-tools.mjs';
@@ -79,11 +81,28 @@ const toolDefinitions = [];
 server.registerTool = (name, config, handler) => {
   const wrappedHandler = async (...args) => {
   if (draining) return { isError: true, content: [{ type: 'text', text: 'Bridge is draining for handover; retry on the active Bridge.' }] };
+    // Phase 5: Safety Gate — HIGH and CRITICAL actions require explicit user approval before the tool handler runs.
+  // args[0] is the raw pre-zod input object, so gate-only keys such as __approvalToken are still present.
+  const rawInput = args?.[0] && typeof args[0] === 'object' ? args[0] : {};
+  const cleanInput = sanitizeGateParams(rawInput);
+  const riskLevel = classifyRisk(name, cleanInput);
+  if (requiresApproval(riskLevel)) {
+    const token = typeof rawInput.__approvalToken === 'string' ? rawInput.__approvalToken : '';
+    const verdict = token ? consumeApproval(token, name, cleanInput, rawInput.__approvalTarget ?? null, rawInput.__approvalContext ?? null) : { ok: false, reason: 'token_missing' };
+    if (!verdict.ok) {
+      void auditLog('gate_block', { tool: name, riskLevel, reason: verdict.reason });
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'approval_required', tool: name, riskLevel, reason: verdict.reason, message: `Tool "${name}" is classified ${riskLevel}. Request approval with safety_request_approval and pass the returned tokenId as __approvalToken.` }) }] };
+    }
+    void auditLog('approval_consumed', { tool: name, riskLevel });
+    // Strip gate-only keys before forwarding to the tool handler.
+    args = [cleanInput, ...args.slice(1)];
+    void auditLog('gate_pass', { tool: name, riskLevel });
+  }
+  const input = cleanInput;
   activeToolCalls++;
   const started = Date.now();
   const startedAt = new Date().toISOString();
   const callId = randomUUID();
-  const input = args?.[0] && typeof args[0] === 'object' ? args[0] : {};
   if (name === 'work_trace' && input.action === 'start' && !activeTrace && String(input.goal || '').trim()) {
     activeTrace = { traceId: callId, goal: String(input.goal).trim().slice(0, 1000), startedAt, lastCallId: null, pendingStart: true };
   }
@@ -133,8 +152,18 @@ server.registerTool = (name, config, handler) => {
     });
   }
   };
-  toolDefinitions.push([name, config, wrappedHandler]);
-  return registerTool(name, config, wrappedHandler);
+  // Extend each Zod tool schema centrally so MCP validation preserves gate-only fields.
+  // Without this, Zod strips __approvalToken before the wrapper can verify it.
+  const registeredConfig = config?.inputSchema?.extend
+    ? { ...config, inputSchema: config.inputSchema.extend({
+        __approvalToken: z.string().optional(),
+        _riskOverride: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']).optional(),
+        __approvalTarget: z.string().max(1000).optional(),
+        __approvalContext: z.string().max(2000).optional()
+      }) }
+    : config;
+  toolDefinitions.push([name, registeredConfig, wrappedHandler]);
+  return registerTool(name, registeredConfig, wrappedHandler);
 };
 
 async function safePath(input, mustExist = false) {
@@ -291,7 +320,12 @@ const controlApi = {
   status: () => ({ owner: controlState.owner, generation: controlState.generation, changedAt: controlState.changedAt, reason: controlState.reason, lastUserInputAt: controlState.lastUserInputAt, sessionActive: controlState.sessionActive, guardActive: controlState.guardActive }),
   takeControl: reason => takeControl(reason || 'tool'),
   returnControl: reason => returnControl(reason || 'tool'),
-  emergencyStop: () => takeControl('emergencyStop'),
+  emergencyStop: () => {
+    takeControl('emergencyStop');
+    // Phase 2+5: halt the task queue and revoke all pending approvals.
+    activateSafetyStop('emergency_stop');
+    revokeAllApprovals();
+  },
   setSessionActive: active => {
     controlState.sessionActive = Boolean(active);
     if (controlState.sessionActive) {
@@ -537,6 +571,13 @@ function ensureBloodWorker() {
 }
 ensureBloodWorker();
 registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0', screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi, bloodApi: ensureBloodWorker });
+// Phase 5: configure audit log and register safety-gate MCP tools.
+configureAuditLog(path.join(DATA_ROOT, 'safety-audit.jsonl'));
+registerSafetyGateTools(server, { schema: z, dataRoot: DATA_ROOT });
+// Phase 2: install the safety-stop hook so task-queue checks shared-control ownership.
+setControlCheckHook(() => {
+  if (controlApi.status().owner === 'USER') throw new Error('Action cancelled: user took control of the desktop.');
+});
 // Prewarm the persistent worker so the first desktop command does not pay the PowerShell startup cost.
 if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0') startDesktopWorker();
 

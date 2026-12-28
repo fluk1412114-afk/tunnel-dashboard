@@ -9,7 +9,8 @@ assert.doesNotMatch(source, /SetAction\(string value\) \{ if \(String\.IsNullOrE
 assert.ok(source.includes("'OverlayClear' {") && source.includes('RemoteBridgeMouseOverlay]::ShowUserCursor()'), 'worker must expose an explicit overlay-clear command');
 assert.ok(source.includes("if ($env:TUNNEL_DASHBOARD_MOUSE_OVERLAY -ne '0') { [RemoteBridgeMouseOverlay]::ShowUserCursor() }") && source.includes("$output = 'OVERLAY_CLEARED'"), 'OverlayClear must clear the overlay and report its result');
 assert.doesNotMatch(source, /^\s*\[RemoteBridgeInputGuard\]::SuppressUserInput\(200\)\s*$/m, 'background screenshots must not suppress the physical-input takeover guard');
-assert.match(source, /if \(@\('Move','Click','Drag','Scroll','TypeText','KeyPress'\) -contains \$action\) \{ \[RemoteBridgeInputGuard\]::SuppressUserInput\(200\) \}/, 'only input-injecting actions may suppress the takeover guard');
+assert.doesNotMatch(source, /SuppressUserInput\(200\)/, 'tagged AI input must not suppress the physical-input takeover guard');
+assert.match(source, /\[RemoteBridgeInputGuard\]::SuppressUserInput\(3000\)\r?\n\s*\[System\.Windows\.Forms\.SendKeys\]::SendWait\(\$keySequence\)/, 'only the untagged legacy SendKeys fallback suppresses physical input while it types');
 assert.match(source, /IsOwnInjected\(lParam, 16\)[\s\S]*?IsOwnInjected\(lParam, IntPtr\.Size == 8 \? 24 : 20\)/, 'takeover must ignore only the worker own tagged input');
 assert.doesNotMatch(source, /flags & 0x(?:10|03)\) == 0\) ReportUserInput/, 'takeover must not depend on the injected flag (remote/touch input is flagged injected)');
 assert.ok(indexSource.indexOf("action: 'OverlayClear'") < indexSource.indexOf('stopSpawnedProcessTree(pid, worker.spawnedAt)'), 'worker shutdown must clear the overlay before terminating the process');

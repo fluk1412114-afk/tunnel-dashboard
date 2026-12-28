@@ -66,7 +66,7 @@ assert.equal(watched.content.filter(item => item.type === 'image').length, 3);
 assert.equal(text(await watchCall('computer_stream_status')).background, true);
 await watchCall('computer_stop');
 
-// User takeover interrupts a live watch and preserves any frames already received.
+// Observation (watch) keeps working while the user owns interactive control.
 let watchAllowed = true;
 const interruptedWatchTools = new Map();
 const interruptedWatchStream = { ...watchStream, latest: () => ({ frame: Buffer.from('interrupt-' + Date.now()), capturedAt: new Date().toISOString(), ageMs: 0 }) };
@@ -80,10 +80,11 @@ registerComputerTools({ server: { registerTool(name, config, handler) { interrup
 const interruptedWatchCall = async (name, args = {}) => interruptedWatchTools.get(name)(args);
 await interruptedWatchCall('computer_start');
 setTimeout(() => { watchAllowed = false; }, 100);
-const interruptedWatch = await interruptedWatchCall('computer_watch', { durationMs: 1200, intervalMs: 66, maxFrames: 12 });
-assert.equal(text(interruptedWatch).status, 'cancelled');
-assert.ok(text(interruptedWatch).framesCaptured >= 1);
-assert.equal(interruptedWatch.content.filter(item => item.type === 'image').length, text(interruptedWatch).framesCaptured);
+const observedWhileUser = await interruptedWatchCall('computer_watch', { durationMs: 300, intervalMs: 66, maxFrames: 3 });
+assert.equal(watchAllowed, false);
+assert.equal(text(observedWhileUser).status, 'success');
+assert.equal(text(observedWhileUser).framesCaptured, 3);
+assert.equal(observedWhileUser.content.filter(item => item.type === 'image').length, 3);
 watchAllowed = true;
 
 // Action feedback reports changed pixels.

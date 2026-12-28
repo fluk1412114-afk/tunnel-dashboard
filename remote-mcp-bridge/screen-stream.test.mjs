@@ -56,6 +56,17 @@ try {
   const adaptiveSnapshot = stream.snapshot();
   assert.ok(adaptiveSnapshot.fps < adaptiveSnapshot.targetFps, 'adaptive FPS should reduce capture rate when capture latency exceeds the frame budget');
   assert.equal(adaptiveSnapshot.adaptiveFps, true);
+  const controller = new AbortController();
+  const response = await fetch(`${stream.baseUrl}/screen/stream`, { headers: { authorization: `Bearer ${stream.token}` }, signal: controller.signal });
+  assert.equal(response.status, 200, 'stream endpoint should accept an authenticated subscriber');
+  const reader = response.body.getReader();
+  const firstChunk = await reader.read();
+  assert.equal(firstChunk.done, false, 'subscriber should receive a live frame');
+  assert.ok(firstChunk.value.length > 0, 'stream should deliver non-empty frame bytes');
+  assert.ok(stream.snapshot().subscribers >= 1, 'active HTTP reader should be counted as a subscriber');
+  assert.ok(stream.snapshot().framesSent >= 1, 'at least one frame should be delivered to the subscriber');
+  controller.abort();
+  await reader.cancel().catch(() => {});
   const stopped = stream.stop();
   assert.equal(stopped.active, false);
   assert.equal(stream.latest(), null);

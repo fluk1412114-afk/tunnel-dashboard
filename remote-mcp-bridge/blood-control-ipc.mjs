@@ -115,10 +115,10 @@ export function sendBloodControlRequest({ host = '127.0.0.1', port = PORT, opcod
  */
 export async function startBloodControlWorker({ executable, host = '127.0.0.1', port = PORT, startupTimeoutMs = 8000, onExit = () => {} } = {}) {
   if (!executable) throw new TypeError('executable is required');
-  if (host !== '127.0.0.1' || port !== PORT) throw new Error(`Blood control worker is loopback-only on port ${PORT}`);
+  if (host !== '127.0.0.1' || !Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Blood control worker must use a valid loopback port');
   const canonical = await realpath(executable).catch(() => null);
   if (!canonical) throw new Error(`Blood control worker executable not found: ${executable}`);
-  const child = spawn(canonical, [], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(canonical, [], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TD_BLOOD_CONTROL_PORT: String(port) } });
   const spawnedAt = Date.now();
   let exited = null;
   let terminated = null;

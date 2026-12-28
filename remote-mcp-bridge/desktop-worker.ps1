@@ -175,7 +175,8 @@ public static class RemoteBridgeInputGuard {
   private static HookProc keyboardProc;
   private static HookProc mouseProc;
   private static long suppressUntil;
-  private static long lastUserEvent;
+  private static long lastKeyboardEvent;
+  private static long lastMouseEvent;
   private static bool started;
   public static bool HooksActive;
   public static bool HotkeysActive;
@@ -213,9 +214,15 @@ public static class RemoteBridgeInputGuard {
     if (DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref suppressUntil)) return;
     RemoteBridgeMouseOverlay.ShowUserCursor();
     long now = DateTime.UtcNow.Ticks;
-    long last = System.Threading.Interlocked.Read(ref lastUserEvent);
-    if (now - last < TimeSpan.TicksPerMillisecond * 300) return;
-    if (System.Threading.Interlocked.CompareExchange(ref lastUserEvent, now, last) != last) return;
+    if (kind == "keyboard") {
+      long last = System.Threading.Interlocked.Read(ref lastKeyboardEvent);
+      if (now - last < TimeSpan.TicksPerMillisecond * 80) return;
+      if (System.Threading.Interlocked.CompareExchange(ref lastKeyboardEvent, now, last) != last) return;
+    } else {
+      long last = System.Threading.Interlocked.Read(ref lastMouseEvent);
+      if (now - last < TimeSpan.TicksPerMillisecond * 300) return;
+      if (System.Threading.Interlocked.CompareExchange(ref lastMouseEvent, now, last) != last) return;
+    }
     RemoteBridgeNative.WriteLine("{\"event\":\"userInput\",\"kind\":\"" + kind + "\"}");
   }
   private static bool IsOwnInjected(IntPtr lParam, int extraOffset) {
@@ -226,7 +233,7 @@ public static class RemoteBridgeInputGuard {
     return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
   }
   private static IntPtr MouseHook(int nCode, IntPtr wParam, IntPtr lParam) {
-    if (nCode >= 0 && !IsOwnInjected(lParam, IntPtr.Size == 8 ? 24 : 20)) ReportUserInput("mouse");
+    if (nCode >= 0 && !IsOwnInjected(lParam, IntPtr.Size == 8 ? 24 : 20)) ReportUserInput(wParam.ToInt32() == 0x0200 ? "mouseMove" : "mouse");
     return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
   }
 }
@@ -331,7 +338,6 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $requestId = [string]$request.id
     $action = [string]$request.action
     $options = $request.options
-    if (@('Move','Click','Drag','Scroll','TypeText','KeyPress') -contains $action) { [RemoteBridgeInputGuard]::SuppressUserInput(200) }
     $actionLabel = @{ Move='MOVE'; Click='CLICK'; Drag='DRAG'; Scroll='SCROLL'; TypeText='TYPE'; KeyPress='KEY' }[$action]
     if ($env:TUNNEL_DASHBOARD_MOUSE_OVERLAY -ne '0' -and $actionLabel) { [RemoteBridgeMouseOverlay]::SetAction($actionLabel) }
     switch ($action) {

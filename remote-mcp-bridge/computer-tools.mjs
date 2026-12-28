@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DEFAULT_SCREENSHOT_MAX_WIDTH, getScreenshotGeometry, screenshotToPhysicalPoint } from './desktop-coordinates.mjs';
+import { isObservationAction } from './shared-control-policy.mjs';
 
 function textResult(value) {
   return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }] };
@@ -20,8 +21,10 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     returnControl: () => { throw new Error('Control guard is not available.'); },
     emergencyStop: () => { throw new Error('Control guard is not available.'); },
     setSessionActive: () => {},
-    ensureAiAllowed: () => {}
+    ensureAiAllowed: () => {},
+    captureToken: () => ({ generation: 0 })
   };
+  const captureControlToken = () => (typeof controlApi.captureToken === 'function' ? controlApi.captureToken() : { generation: controlApi.status?.().generation ?? 0 });
   const stream = () => screenStream || {
     start: () => { throw new Error('Screen stream server is not available. Check Bridge startup logs.'); },
     stop: () => ({ available: false, active: false, subscribers: 0 }),
@@ -77,9 +80,11 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     feedbackState.action = record;
     try {
       requireSession();
-      controlApi.ensureAiAllowed();
+      const observation = isObservationAction(actionName);
+      const token = observation ? null : captureControlToken();
+      if (!observation) controlApi.ensureAiAllowed(token);
       if (!feedback) {
-        const output = await (execute || desktopAction)(actionName, options);
+        const output = await (execute || desktopAction)(actionName, options, token?.generation);
         record.status = 'success';
         record.durationMs = Date.now() - startedAt;
         const formatted = format(output);
@@ -88,9 +93,10 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       }
       const before = await grabJpeg();
       const beforeHash = hashFrame(before);
+      if (!observation) controlApi.ensureAiAllowed(token);
       const actionStarted = Date.now();
       actionAttempted = true;
-      const output = await (execute || desktopAction)(actionName, options);
+      const output = await (execute || desktopAction)(actionName, options, token?.generation);
       actionCompleted = true;
       const actionMs = Date.now() - actionStarted;
       // Give the UI a short moment to repaint before comparing frames.
@@ -113,9 +119,11 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     }
   };
   // Returns an executor for one action. Blood is preferred; a Blood failure falls back to legacy.
-  const runInteractive = (actionName, options) => async (name, opts) => {
+  const runInteractive = (actionName, options) => async (name, opts, expectedGeneration = null) => {
+    const token = expectedGeneration && typeof expectedGeneration === 'object' ? expectedGeneration : expectedGeneration === null || expectedGeneration === undefined ? null : { generation: expectedGeneration };
     const legacyFallback = async bloodError => {
-      const output = await desktopAction(name, opts);
+      controlApi.ensureAiAllowed(token ?? undefined);
+      const output = await desktopAction(name, opts, token?.generation);
       return Object.assign(new String(output), { source: 'legacy', bloodError });
     };
     if (!bloodApi) return legacyFallback('Blood API unavailable');
@@ -124,8 +132,11 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     catch (error) { return legacyFallback(String(error?.message || error)); }
     if (!blood?.enabled || !blood.run) return legacyFallback(String(blood?.error || 'Blood worker unavailable'));
     try {
-      return await blood.run(name, opts);
+      const guard = token ? () => controlApi.ensureAiAllowed(token) : null;
+      return await blood.run(name, opts, guard);
     } catch (error) {
+      // Control cancellations must never fall back to legacy (an old action could resume after control returns).
+      if (isControlCancellation(error)) throw error;
       // Fail closed on Blood, then fall back to legacy and report the actual path.
       return legacyFallback(String(error?.message || error));
     }
@@ -205,7 +216,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async () => {
-    try { requireSession(); controlApi.ensureAiAllowed(); const screen = JSON.parse(await desktopAction('ScreenInfo')); const geometry = getScreenshotGeometry(screen); const data = await capture(); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }, { type: 'text', text: JSON.stringify({ coordinateSpace: 'screenshot', imageWidth: geometry.imageWidth, imageHeight: geometry.imageHeight, screenBounds: screen }) }] }; }
+    try { requireSession(); const screen = JSON.parse(await desktopAction('ScreenInfo')); const geometry = getScreenshotGeometry(screen); const data = await capture(); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }, { type: 'text', text: JSON.stringify({ coordinateSpace: 'screenshot', imageWidth: geometry.imageWidth, imageHeight: geometry.imageHeight, screenBounds: screen }) }] }; }
     catch (error) { return errorResult(error); }
   });
 
@@ -214,7 +225,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async () => {
-    try { requireSession(); controlApi.ensureAiAllowed(); return textResult(JSON.parse(await desktopAction('ScreenInfo'))); }
+    try { requireSession(); return textResult(JSON.parse(await desktopAction('ScreenInfo'))); }
     catch (error) { return errorResult(error); }
   });
 
@@ -296,30 +307,32 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     let actionAttempted = false;
     try {
       requireSession();
-      controlApi.ensureAiAllowed();
+      const token = captureControlToken();
+      controlApi.ensureAiAllowed(token);
       const before = feedback ? await grabJpeg() : null;
+      controlApi.ensureAiAllowed(token);
       const coordinateScreen = coordinateSpace === 'screenshot' && actions.some(item => item.action === 'click' || item.action === 'scroll')
         ? JSON.parse(await desktopAction('ScreenInfo')) : null;
       for (let index = 0; index < actions.length; index++) {
-        controlApi.ensureAiAllowed();
+        controlApi.ensureAiAllowed(token);
         const item = actions[index];
         actionAttempted = true;
         let output;
         if (item.action === 'focus') {
-          output = await desktopAction('FocusWindow', { processId: item.processId });
+          output = await desktopAction('FocusWindow', { processId: item.processId }, token.generation);
           let focus;
           try { focus = JSON.parse(output); } catch { throw new Error('Focus action returned invalid status.'); }
           if (focus.focused !== true || focus.maximized !== true || Number(focus.processId) !== item.processId) throw new Error('Target window did not confirm foreground focus and maximized state.');
         } else if (item.action === 'keypress') {
-          output = await desktopAction('KeyPress', { key: item.keys });
+          output = await desktopAction('KeyPress', { key: item.keys }, token.generation);
         } else if (item.action === 'type') {
-          output = await desktopAction('TypeText', { text: item.text });
+          output = await desktopAction('TypeText', { text: item.text }, token.generation);
         } else if (item.action === 'click') {
           const point = coordinateScreen ? screenshotToPhysicalPoint(item.x, item.y, coordinateScreen) : { x: item.x, y: item.y };
-          output = await desktopAction('Click', { ...point, button: item.button });
+          output = await desktopAction('Click', { ...point, button: item.button }, token.generation);
         } else if (item.action === 'scroll') {
           const point = coordinateScreen ? screenshotToPhysicalPoint(item.x, item.y, coordinateScreen) : { x: item.x, y: item.y };
-          output = await desktopAction('Scroll', { ...point, delta: item.delta });
+          output = await desktopAction('Scroll', { ...point, delta: item.delta }, token.generation);
         } else if (item.action === 'wait') {
           await new Promise(resolve => setTimeout(resolve, item.ms));
           output = 'WAIT_COMPLETED';
@@ -353,14 +366,12 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   }, async ({ frames, intervalMs }) => {
     try {
       requireSession();
-      controlApi.ensureAiAllowed();
       const screen = JSON.parse(await desktopAction('ScreenInfo'));
       const geometry = getScreenshotGeometry(screen);
       const startedAt = Date.now();
       const content = [];
       const capturedAt = [];
       for (let index = 0; index < frames; index++) {
-        controlApi.ensureAiAllowed();
         const data = await capture();
         capturedAt.push(new Date().toISOString());
         content.push({ type: 'image', data: data.toString('base64'), mimeType: 'image/png' });
@@ -379,7 +390,6 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     const startedAt = Date.now();
     try {
       requireSession();
-      controlApi.ensureAiAllowed();
       const frame = await grabJpeg(quality, maxWidth);
       const hash = hashFrame(frame);
       const previousHash = feedbackState.hash;
@@ -401,7 +411,6 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     const startedAt = Date.now();
     try {
       requireSession();
-      controlApi.ensureAiAllowed();
       const initialFrame = stream().latest();
       let baselineHash = initialFrame ? hashFrame(initialFrame.frame) : feedbackState.hash;
       if (!baselineHash) baselineHash = hashFrame(await grabJpeg(quality, maxWidth));
@@ -439,7 +448,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   }));
 
   server.registerTool('computer_watch', {
-    description: 'Receive a short burst of live visual frames from the persistent background screen stream in one MCP response. This is a bounded observation window (not an unbounded push subscription). No screenshot polling or stream window is required. User takeover cancels the watch immediately; unchanged frames are omitted.',
+    description: 'Receive a short burst of live visual frames from the persistent background screen stream in one MCP response. This is a bounded observation window (not an unbounded push subscription). No screenshot polling or stream window is required. Observation continues while the USER owns interactive control; unchanged frames are omitted.',
     inputSchema: z.object({
       durationMs: z.number().int().min(250).max(10000).default(2000),
       intervalMs: z.number().int().min(66).max(1000).default(200),
@@ -458,11 +467,9 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     let error = null;
     try {
       requireSession();
-      controlApi.ensureAiAllowed();
       const deadline = startedAt + durationMs;
       while (Date.now() < deadline && frames.length < maxFrames) {
         requireSession();
-        controlApi.ensureAiAllowed();
         let latest = stream().latest();
         if (!latest || latest.ageMs > Math.max(500, intervalMs * 2)) latest = await stream().refresh();
         if (latest?.frame && Buffer.isBuffer(latest.frame)) {
@@ -509,7 +516,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async ({ maxAgeMs }) => {
     try {
-      requireSession(); controlApi.ensureAiAllowed();
+      requireSession();
       let latest = stream().latest();
       if (!latest || latest.ageMs > maxAgeMs) latest = await stream().refresh();
       if (!latest) return textResult({ status: 'warming_up', message: 'Background visual perception is starting. Retry shortly.' });
@@ -523,7 +530,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     inputSchema: z.object({ fps: z.number().int().min(1).max(15).default(8), quality: z.number().int().min(20).max(100).default(60), maxWidth: z.number().int().min(320).max(3840).default(DEFAULT_SCREENSHOT_MAX_WIDTH) }),
     annotations: { destructiveHint: false, openWorldHint: false }
   }, async (options) => {
-    try { requireSession(); controlApi.ensureAiAllowed(); return textResult({ ...stream().start(options), remoteVision: remoteVisionInfo() }); }
+    try { requireSession(); return textResult({ ...stream().start(options), remoteVision: remoteVisionInfo() }); }
     catch (error) { return errorResult(error); }
   });
 
@@ -552,7 +559,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   }, async () => textResult({ ...controlApi.status(), sessionActive: Boolean(session?.active) }));
 
   server.registerTool('computer_take_control', {
-    description: 'Hand the desktop to the user: cancel queued desktop actions immediately, stop the screen stream, block AI desktop actions, and set Control Owner to USER. The user can also trigger this with Ctrl+Alt+Q or with any physical mouse/keyboard input while AI owns control.',
+    description: 'Hand the desktop to the user: cancel queued and running AI interactive actions immediately, block AI interactive desktop actions, and set Control Owner to USER. Screen observation and the screen stream continue. The user can also trigger this with Ctrl+Alt+Q or with any physical keyboard input while AI owns control.',
     inputSchema: z.object({}),
     annotations: { destructiveHint: false, openWorldHint: false }
   }, async () => textResult({ ...controlApi.takeControl('tool'), sessionActive: Boolean(session?.active) }));
@@ -564,7 +571,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   }, async () => textResult({ ...controlApi.returnControl('tool'), sessionActive: Boolean(session?.active) }));
 
   server.registerTool('computer_emergency_stop', {
-    description: 'Emergency stop: take desktop control for the user, cancel queued actions, stop the screen stream, and end the Computer Use session. Call computer_return_control and computer_start to resume.',
+    description: 'Emergency stop: take desktop control for the user, cancel queued and running AI actions immediately, stop the screen stream, and end the Computer Use session. Call computer_return_control and computer_start to resume.',
     inputSchema: z.object({}),
     annotations: { destructiveHint: false, openWorldHint: false }
   }, async () => {
@@ -572,6 +579,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     if (session?.active) session = { ...session, active: false, stoppedAt: new Date().toISOString() };
     resetFeedback();
     controlApi.setSessionActive(false);
+    try { stream().stop(); } catch { }
     return textResult({ stopped: true, ...controlApi.status(), sessionActive: false });
   });
 

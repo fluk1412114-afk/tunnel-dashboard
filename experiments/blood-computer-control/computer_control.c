@@ -1,4 +1,4 @@
-﻿#include <winsock2.h>
+#include <winsock2.h>
 #include <windows.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -102,11 +102,19 @@ static int32_t handle_request(SOCKET client) {
 }
 
 __declspec(dllexport) int32_t td_control_serve(void) {
+  unsigned long configured_port = TD_CONTROL_PORT;
+  const char *port_env = getenv("TD_BLOOD_CONTROL_PORT");
+  if (port_env && *port_env) {
+    char *end = NULL;
+    unsigned long parsed = strtoul(port_env, &end, 10);
+    if (!end || *end || parsed < 1024 || parsed > 65535) return ERROR_INVALID_PARAMETER;
+    configured_port = parsed;
+  }
   WSADATA wsa;int e=WSAStartup(MAKEWORD(2,2),&wsa);if(e)return e;
   SOCKET server=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
   if(server==INVALID_SOCKET){e=WSAGetLastError();WSACleanup();return e;}
   BOOL exclusive=TRUE;setsockopt(server,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(const char*)&exclusive,sizeof(exclusive));
-  struct sockaddr_in addr;ZeroMemory(&addr,sizeof(addr));addr.sin_family=AF_INET;addr.sin_port=htons(TD_CONTROL_PORT);addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+  struct sockaddr_in addr;ZeroMemory(&addr,sizeof(addr));addr.sin_family=AF_INET;addr.sin_port=htons((u_short)configured_port);addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
   if(bind(server,(struct sockaddr*)&addr,sizeof(addr))==SOCKET_ERROR||listen(server,8)==SOCKET_ERROR){e=WSAGetLastError();closesocket(server);WSACleanup();return e;}
   for(;;){SOCKET client=accept(server,NULL,NULL);if(client==INVALID_SOCKET){e=WSAGetLastError();break;}DWORD timeout=5000;setsockopt(client,SOL_SOCKET,SO_RCVTIMEO,(const char*)&timeout,sizeof(timeout));setsockopt(client,SOL_SOCKET,SO_SNDTIMEO,(const char*)&timeout,sizeof(timeout));handle_request(client);shutdown(client,SD_BOTH);closesocket(client);}closesocket(server);WSACleanup();return e;
 }

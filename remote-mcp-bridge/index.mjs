@@ -15,6 +15,8 @@ import { registerSkillsTools } from './skills.mjs';
 import { registerTaskTools } from './tasks.mjs';
 import { registerComputerTools } from './computer-tools.mjs';
 import { startBloodControlWorker } from './blood-control-ipc.mjs';
+import { dispatchSendKeys } from './sendkeys-to-virtual-keys.mjs';
+import { shouldYieldControlToUser, isDesktopActionAllowed, isObservationAction } from './shared-control-policy.mjs';
 import { startScreenStream } from './screen-stream.mjs';
 import { registerGoogleDriveTools } from './google-drive-tools.mjs';
 import { registerCodeTools } from './code-tools.mjs';
@@ -241,8 +243,13 @@ const pendingDesktop = new Map();
 const ignorePhysicalInput = process.env.TUNNEL_DASHBOARD_CONTROL_INPUT_GUARD === '0';
 const USER_CONTROL_ERROR = 'User has taken control of the desktop. AI desktop actions are blocked until control is returned.';
 const controlState = { owner: 'NONE', generation: 0, changedAt: null, reason: '', lastUserInputAt: null, sessionActive: false, guardActive: false, hotkeysActive: false, ignoreInputUntil: 0 };
-function stopStreamForControl() { try { if (screenStream) screenStream.stop(); } catch { } }
-function cancelPendingDesktop(reason) { for (const reject of pendingDesktop.values()) { try { reject(new Error(reason)); } catch { } } pendingDesktop.clear(); }
+function cancelPendingDesktop(reason) {
+  for (const [key, entry] of pendingDesktop) {
+    if (!entry.interactive) continue;
+    pendingDesktop.delete(key);
+    try { entry.reject(new Error(reason)); } catch { }
+  }
+}
 function takeControl(reason) {
   if (controlState.owner !== 'USER') {
     controlState.generation++;
@@ -251,13 +258,17 @@ function takeControl(reason) {
   }
   controlState.owner = 'USER';
   cancelPendingDesktop('Action cancelled: user took control of the desktop.');
-  // Abort the in-flight STA worker as well as rejecting queued callers. Generation checks
-  // prevent queued work from starting after control is returned.
-  void stopDesktopWorker().catch(() => {}).finally(() => {
-    // Keep a fresh idle hook host alive so Ctrl+Alt+R can still return control.
-    if (controlState.owner === 'USER') { try { startDesktopWorker(); } catch { } }
-  });
-  stopStreamForControl();
+  // Stop only a running interactive legacy worker (to abort an in-flight action).
+  // When idle or only capturing a screenshot, keep the hook/hotkey host alive so
+  // observation continues and Ctrl+Alt+R keeps working.
+  const inFlight = desktopWorker?.currentAction;
+  if (inFlight && !isObservationAction(inFlight)) {
+    void stopDesktopWorker().catch(() => {}).finally(() => {
+      // Keep a fresh idle hook host alive so Ctrl+Alt+R can still return control.
+      if (controlState.owner === 'USER') { try { startDesktopWorker(); } catch { } }
+    });
+  }
+  // Keep observation alive while the user owns interactive input.
   return controlApi.status();
 }
 function returnControl(reason) {
@@ -267,8 +278,12 @@ function returnControl(reason) {
   controlState.reason = reason;
   // Ignore physical input briefly so the hand leaving the hotkey does not re-trigger take-control.
   controlState.ignoreInputUntil = Date.now() + 800;
+  // Observation continues across ownership changes: only start the background stream
+  // when no live stream is running (a running native stream must not be replaced by legacy capture).
   if (controlState.sessionActive && screenStream) {
-    try { screenStream.start({ fps: 8, quality: 55, maxWidth: 1280, background: true }); } catch { }
+    try {
+      if (!screenStreamApi.snapshot().active) screenStream.start({ fps: 8, quality: 55, maxWidth: 1280, background: true });
+    } catch { }
   }
   return controlApi.status();
 }
@@ -287,13 +302,18 @@ const controlApi = {
       cancelPendingDesktop('Action cancelled: computer session stopped.');
     }
   },
-  ensureAiAllowed: () => { if (controlState.owner === 'USER') throw new Error(USER_CONTROL_ERROR); }
+  captureToken: () => ({ generation: controlState.generation }),
+  ensureAiAllowed: token => {
+    if (token && token.generation !== controlState.generation) throw new Error('Action cancelled: user took control of the desktop.');
+    if (controlState.owner === 'USER') throw new Error(USER_CONTROL_ERROR);
+  }
 };
 function handleDesktopWorkerEvent(event) {
   if (event.event === 'controlGuard') { controlState.guardActive = Boolean(event.active); controlState.hotkeysActive = Boolean(event.hotkeys); return; }
   if (event.event === 'userInput') {
     controlState.lastUserInputAt = new Date().toISOString();
-    if (!ignorePhysicalInput && controlState.owner === 'AI' && Date.now() >= controlState.ignoreInputUntil) takeControl('userInput:' + String(event.kind || 'input'));
+    // Mouse movement never transfers ownership. A physical keyboard event does.
+    if (!ignorePhysicalInput && shouldYieldControlToUser(event.kind) && controlState.owner === 'AI' && Date.now() >= controlState.ignoreInputUntil) takeControl('userInput:keyboard');
     return;
   }
   if (event.event === 'hotkey') {
@@ -328,6 +348,7 @@ function startDesktopWorker() {
       const pending = worker.pending;
       if (!pending || response.id !== pending.id) continue;
       worker.pending = null;
+      worker.currentAction = null;
       clearTimeout(pending.timer);
       if (response.ok) pending.resolve(String(response.output || ''));
       else pending.reject(new Error(String(response.error || 'Desktop action failed.')));
@@ -356,6 +377,7 @@ async function stopDesktopWorker(worker = desktopWorker) {
   if (desktopWorker === worker) desktopWorker = null;
   const pending = worker.pending;
   worker.pending = null;
+  worker.currentAction = null;
   if (pending) { clearTimeout(pending.timer); pending.reject(new Error('Desktop worker stopped.')); }
   const pid = worker.child.pid;
   if (pid && worker.child.exitCode === null && process.env.TUNNEL_DASHBOARD_MOUSE_OVERLAY !== '0') {
@@ -392,6 +414,7 @@ async function stopDesktopWorker(worker = desktopWorker) {
       void stopDesktopWorker(worker).finally(() => reject(new Error('Desktop action timed out after 15000 ms; the worker was stopped and will restart on the next request.')));
     }, 15000);
     worker.pending = { id, resolve, reject, timer };
+    worker.currentAction = action;
     worker.child.stdin.write(JSON.stringify({ id, action, options }) + '\n', 'utf8', error => {
       if (!error || worker.pending?.id !== id) return;
       worker.pending = null;
@@ -401,21 +424,22 @@ async function stopDesktopWorker(worker = desktopWorker) {
     });
   });
 }
-async function desktopAction(action, options = {}) {
-  if (controlState.owner === 'USER') throw new Error(USER_CONTROL_ERROR);
+async function desktopAction(action, options = {}, expectedGeneration = undefined) {
+  const interactive = !isObservationAction(action);
+  if (interactive && expectedGeneration !== undefined && expectedGeneration !== controlState.generation) throw new Error('Action cancelled: user took control of the desktop.');
+  if (!isDesktopActionAllowed(controlState.owner, action)) throw new Error(USER_CONTROL_ERROR);
   const guardKey = JSON.stringify([action, options]);
   if (activeDesktopActions.has(guardKey)) throw new Error('An identical desktop action is already queued or running.');
   activeDesktopActions.add(guardKey);
-  const interactive = action !== 'Screenshot';
   if (interactive) interactiveActions++;
-  const generation = controlState.generation;
+  const generation = expectedGeneration ?? controlState.generation;
   const runIfAllowed = () => {
-    if (controlState.owner === 'USER' || controlState.generation !== generation) throw new Error('Action cancelled: user took control of the desktop.');
+    if (interactive && (!isDesktopActionAllowed(controlState.owner, action) || controlState.generation !== generation)) throw new Error('Action cancelled: user took control of the desktop.');
     return runDesktopAction(action, options);
   };
   let cancelReject;
   const cancelled = new Promise((resolve, reject) => { cancelReject = reject; });
-  pendingDesktop.set(guardKey, cancelReject);
+  pendingDesktop.set(guardKey, { reject: cancelReject, interactive });
   // Serialize requests because the persistent STA worker has one command/response channel.
   const operation = desktopActionQueue.then(runIfAllowed, runIfAllowed);
   desktopActionQueue = operation.catch(() => {});
@@ -485,12 +509,20 @@ function ensureBloodWorker() {
     try {
       const worker = await startBloodControlWorker({ executable: bloodExecutable, startupTimeoutMs: 8000 });
       bloodRetries = 0;
-      bloodApi = { enabled: true, worker, run: async (actionName, options) => {
-        if (actionName === 'Click') { await worker.mouseButton(options.button === 'right' ? 2 : options.button === 'middle' ? 3 : 1, true); await worker.mouseButton(options.button === 'right' ? 2 : options.button === 'middle' ? 3 : 1, false); return 'CLICK_OK'; }
-        if (actionName === 'Move') { await worker.mouseMove(options.x, options.y); return 'MOVE_OK'; }
-        if (actionName === 'Scroll') { await worker.scroll(options.x, options.y, options.delta); return 'SCROLL_OK'; }
-        if (actionName === 'TypeText') { await worker.typeText(options.text); return 'TYPE_DISPATCHED'; }
-        if (actionName === 'KeyPress') { await worker.key(options.key, true); await worker.key(options.key, false); return 'KEY_OK'; }
+      bloodApi = { enabled: true, worker, run: async (actionName, options, guard = null) => {
+        const check = () => { if (guard) guard(); };
+        if (actionName === 'Click') {
+          const button = options.button === 'right' ? 2 : options.button === 'middle' ? 3 : 1;
+          check();
+          await worker.mouseButton(button, true);
+          try { check(); } catch (error) { await worker.mouseButton(button, false).catch(() => {}); throw error; }
+          await worker.mouseButton(button, false);
+          return 'CLICK_OK';
+        }
+        if (actionName === 'Move') { check(); await worker.mouseMove(options.x, options.y); return 'MOVE_OK'; }
+        if (actionName === 'Scroll') { check(); await worker.scroll(options.x, options.y, options.delta); return 'SCROLL_OK'; }
+        if (actionName === 'TypeText') { check(); await worker.typeText(options.text); return 'TYPE_DISPATCHED'; }
+        if (actionName === 'KeyPress') return dispatchSendKeys(worker, options.key, guard);
         throw new Error(`Unsupported Blood action: ${actionName}`);
       } };
       return bloodApi;

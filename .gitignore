@@ -55,3 +55,7 @@ releases/
 
 # Local backups inside agent skills
 .agents/**/_backup*/
+
+# Local-only agent skills (do not publish to GitHub)
+/.agents/skills/superpowers/
+/.agents/skills/ponytail/

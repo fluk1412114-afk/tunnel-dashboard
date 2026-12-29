@@ -1,0 +1,10 @@
+# Tunnel Dashboard (TD)
+
+> Shared project context for agents. Start with the memory index. Verify implementation claims against current source.
+
+- [Memory index](docs/ai-memory/index.md)
+- [Current handoff](docs/ai-memory/handoff/CURRENT.md)
+- [Project structure](docs/PROJECT-STRUCTURE.md)
+- [Project rules](AGENTS.md)
+
+Use the local memory CLI documented in the memory index. Do not store credentials or private runtime data here.

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node index.mjs",
-    "test": "node --test shared-control-policy.test.mjs sendkeys-to-virtual-keys.test.mjs blood-control-ipc.test.mjs blood-control-recheck.test.mjs blood-integration.test.mjs native-capture-ipc.test.mjs tool-catalog.test.mjs desktop-overlay.test.mjs computer-return-to-origin.test.mjs screen-stream.test.mjs claude-http.test.mjs vision-phase13.test.mjs feedback.test.mjs google-drive.test.mjs smoke-test.mjs",
+    "test": "node --test shared-control-policy.test.mjs sendkeys-to-virtual-keys.test.mjs blood-control-ipc.test.mjs blood-control-recheck.test.mjs blood-integration.test.mjs native-capture-ipc.test.mjs tool-catalog.test.mjs memory-tools.test.mjs desktop-overlay.test.mjs computer-return-to-origin.test.mjs screen-stream.test.mjs claude-http.test.mjs vision-phase13.test.mjs feedback.test.mjs google-drive.test.mjs smoke-test.mjs",
     "test:e2e:computer": "node computer-e2e.manual.mjs"
   },
   "dependencies": {

@@ -2,7 +2,30 @@
 
 ## One project root
 
-The project root is D:\WATIT\Downloads\tunnel-dashboard-main. The folder name is intentionally kept stable because the live Tunnel profile, Windows startup tasks, and Serena project configuration refer to this path. The product/project name shown to users is **Tunnel Dashboard (TD)**.
+The project root is D:\WATIT\Downloads\Tunnel Dashboard (TD). Use this path when referring to the TD source repository. The product/project name shown to users is **Tunnel Dashboard (TD)**.
+
+## Central project memory
+
+Shared Markdown store: `docs/ai-memory/`. Use one store for all agents. No database or Docker is required.
+
+| File | Purpose |
+|---|---|
+| `index.md` | Links to all memory documents |
+| `architecture.md` | Current component relationships |
+| `design-decisions.md` | Decisions, rationale, approval status and date |
+| `change-history.md` | Chronological record of changes |
+| `components.md` | Component responsibilities |
+| `integrations.md` | External integrations |
+| `known-issues.md` | Open issues and their status |
+| `handoff/CURRENT.md` | Latest handoff and next steps |
+| `handoff/HISTORY.md` | Completed handoffs |
+| `handoff/sessions/` | Individual session records |
+
+Decision records include an ID, date, status, decision and rationale. Changes to approved decisions require renewed user approval.
+
+Handoff records include agent, date, completed work, remaining work and relevant file paths. Preserve prior records when completing a handoff.
+
+The local CLI at scripts/td-memory.mjs implements Project Memory, Memory Management, Agent Handoff and Project Context. The existing MCP Bridge registers these operations through remote-mcp-bridge/memory-tools.mjs. See docs/ai-memory/index.md for usage.
 
 ## Components
 

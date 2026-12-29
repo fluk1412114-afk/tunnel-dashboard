@@ -23,6 +23,7 @@ import { startScreenStream } from './screen-stream.mjs';
 import { registerGoogleDriveTools } from './google-drive-tools.mjs';
 import { registerCodeTools } from './code-tools.mjs';
 import { registerLspTools } from './lsp-tools.mjs';
+import { registerMemoryTools } from './memory-tools.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -705,6 +706,7 @@ registerSkillsTools(server, { project: PROJECT, bridge: path.dirname(fileURLToPa
 registerTaskTools(server, { dataRoot: DATA_ROOT, schema: z, inputRequired, acceptedContent });
 registerCodeTools({ server, z, safePath, textResult, errorResult });
 registerLspTools({ server, z });
+registerMemoryTools({ server, z, project: PROJECT });
 const googleDrive = registerGoogleDriveTools(server, { schema: z });
 googleDriveShutdown = () => googleDrive.shutdown();
 server.registerTool('work_trace', {

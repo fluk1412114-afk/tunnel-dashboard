@@ -6,6 +6,19 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+# Keep release builds responsive on mid-range Windows workstations.
+# Respect explicit caller overrides; otherwise leave two logical processors free,
+# cap parallel Rust jobs at eight, and enable incremental compilation for rebuilds.
+if (-not $env:CARGO_BUILD_JOBS) {
+    $logicalProcessors = [Environment]::ProcessorCount
+    $recommendedJobs = [Math]::Max(2, [Math]::Min(8, $logicalProcessors - 2))
+    $env:CARGO_BUILD_JOBS = [string]$recommendedJobs
+}
+if (-not $env:CARGO_INCREMENTAL) {
+    $env:CARGO_INCREMENTAL = '1'
+}
+Write-Host "Rust build parallelism: $($env:CARGO_BUILD_JOBS) jobs; incremental: $($env:CARGO_INCREMENTAL)"
+
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $DesktopRoot = Join-Path $ProjectRoot 'apps/desktop'
 $TauriRoot = Join-Path $DesktopRoot 'src-tauri'

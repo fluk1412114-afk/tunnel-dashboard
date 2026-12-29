@@ -203,8 +203,14 @@ try {
   if (writeApproval.isError) throw new Error('write_file approval request failed: ' + JSON.stringify(writeApproval.content));
   const approvalToken = JSON.parse(writeApproval.content[0]?.text || '{}').tokenId;
   if (!approvalToken) throw new Error('write_file approval token missing');
+  const writeBlockedPending = await client.callTool({ name: 'write_file', arguments: { path: sample, content: 'REMOTE_BRIDGE_FILE_OK', overwrite: true, __approvalToken: approvalToken, __approvalTarget: sample, __approvalContext: 'Bridge smoke test temporary file' } });
+  if (!writeBlockedPending.isError) throw new Error('write_file accepted an unapproved pending token');
+  const writeConfirmed = await client.callTool({ name: 'safety_consume_approval', arguments: { tokenId: approvalToken, action: 'write_file', params: { path: sample, content: 'REMOTE_BRIDGE_FILE_OK', overwrite: true }, target: sample, context: 'Bridge smoke test temporary file' } });
+  if (writeConfirmed.isError) throw new Error('write_file approval confirmation failed: ' + JSON.stringify(writeConfirmed.content));
   const write = await client.callTool({ name: 'write_file', arguments: { path: sample, content: 'REMOTE_BRIDGE_FILE_OK', overwrite: true, __approvalToken: approvalToken, __approvalTarget: sample, __approvalContext: 'Bridge smoke test temporary file' } });
   if (write.isError) throw new Error('write_file failed: ' + JSON.stringify(write.content));
+  const writeReplay = await client.callTool({ name: 'write_file', arguments: { path: sample, content: 'REMOTE_BRIDGE_FILE_OK', overwrite: true, __approvalToken: approvalToken, __approvalTarget: sample, __approvalContext: 'Bridge smoke test temporary file' } });
+  if (!writeReplay.isError) throw new Error('write_file accepted a reused approval token');
   console.log('FILE_WRITE', 'PASS');
   const read = await client.callTool({ name: 'read_file', arguments: { path: sample } });
   if (read.isError || !JSON.stringify(read.content).includes('REMOTE_BRIDGE_FILE_OK')) throw new Error('read_file failed: ' + JSON.stringify(read.content));

@@ -24,6 +24,14 @@ export const RISK = /** @type {const} */ ({
   CRITICAL: 'CRITICAL',
 });
 
+export const APPROVAL_STATUS = /** @type {const} */ ({
+  PENDING: 'pending',
+  APPROVED: 'approved',
+  CONSUMED: 'consumed',
+  EXPIRED: 'expired',
+  REVOKED: 'revoked',
+});
+
 /** How long an unused approval token stays valid (ms). */
 const APPROVAL_TTL_MS = 2 * 60 * 1000; // 2 minutes
 
@@ -171,34 +179,77 @@ export function fingerprintAction(action, params, target, context) {
 
 // ── Approval store ─────────────────────────────────────────────────────────
 
-/** @type {Map<string, { tokenId: string, fingerprint: string, riskLevel: string, createdAt: number, expiresAt: number, used: boolean }>} */
+/** @type {Map<string, { tokenId: string, action: string, fingerprint: string, riskLevel: string, status: 'pending'|'approved'|'consumed'|'expired'|'revoked', expiresAt: number, approvedAt: number|null }>} */
 const approvalStore = new Map();
 
+function purgeExpiredApprovals(now = Date.now()) {
+  for (const [tokenId, entry] of approvalStore) {
+    if (now > entry.expiresAt) approvalStore.delete(tokenId);
+  }
+}
+
+function validateApprovalEntry(tokenId, action, params, target, context) {
+  const entry = approvalStore.get(tokenId);
+  if (!entry) return { ok: false, reason: 'token_not_found' };
+  if (Date.now() > entry.expiresAt) {
+    approvalStore.delete(tokenId);
+    return { ok: false, reason: 'token_expired' };
+  }
+  if (fingerprintAction(action, params, target, context) !== entry.fingerprint) {
+    approvalStore.delete(tokenId);
+    return { ok: false, reason: 'context_changed' };
+  }
+  return { ok: true, entry };
+}
+
 /**
- * Issue a pending approval request.  The caller must surface this to the user
- * through its own channel (e.g. MCP tool response) and then supply the tokenId
- * back via consumeApproval() when the user confirms.
+ * Issue a pending approval request. The caller must surface this to the user,
+ * confirm it via approveApproval() / safety_consume_approval, and then supply
+ * the tokenId to the target tool so consumeApproval() runs once.
  *
- * @returns {{ tokenId: string, fingerprint: string, expiresAt: number }}
+ * @returns {{ tokenId: string, fingerprint: string, expiresAt: number, status: 'pending' }}
  */
 export function issueApprovalRequest(action, params, target, context, riskLevel) {
   const tokenId = randomUUID();
   const fingerprint = fingerprintAction(action, params, target, context);
   const now = Date.now();
+  const expiresAt = now + APPROVAL_TTL_MS;
   approvalStore.set(tokenId, {
     tokenId,
+    action,
     fingerprint,
     riskLevel,
-    createdAt: now,
-    expiresAt: now + APPROVAL_TTL_MS,
-    used: false,
+    status: APPROVAL_STATUS.PENDING,
+    expiresAt,
+    approvedAt: null,
   });
-  return { tokenId, fingerprint, expiresAt: now + APPROVAL_TTL_MS };
+  return { tokenId, fingerprint, expiresAt, status: APPROVAL_STATUS.PENDING };
 }
 
 /**
- * Attempt to consume an approval token for the given action call.
- * Returns { ok: true } when consumed, or { ok: false, reason } on failure.
+ * Verify and mark a pending approval token as user-approved without deleting it.
+ * The token stays in the store with status 'approved' until the target tool consumes it once.
+ *
+ * @param {string} tokenId
+ * @param {string} action
+ * @param {object} params
+ * @param {*} target
+ * @param {*} context
+ */
+export function approveApproval(tokenId, action, params, target, context) {
+  const check = validateApprovalEntry(tokenId, action, params, target, context);
+  if (!check.ok) return check;
+  const { entry } = check;
+  if (entry.status !== APPROVAL_STATUS.PENDING) return { ok: false, reason: 'token_already_approved' };
+  entry.status = APPROVAL_STATUS.APPROVED;
+  entry.approvedAt = Date.now();
+  return { ok: true, status: entry.status, expiresAt: entry.expiresAt };
+}
+
+/**
+ * Attempt to consume an approved token for the target tool call.
+ * Only tokens in 'approved' status may pass; pending tokens are rejected without deletion.
+ * On success, the token is marked 'consumed' and deleted from the store (single-use).
  *
  * @param {string} tokenId
  * @param {string} action
@@ -207,40 +258,44 @@ export function issueApprovalRequest(action, params, target, context, riskLevel)
  * @param {*} context
  */
 export function consumeApproval(tokenId, action, params, target, context) {
-  const entry = approvalStore.get(tokenId);
-  if (!entry) return { ok: false, reason: 'token_not_found' };
-  if (entry.used) return { ok: false, reason: 'token_already_used' };
-  if (Date.now() > entry.expiresAt) {
-    approvalStore.delete(tokenId);
-    return { ok: false, reason: 'token_expired' };
-  }
-  const fingerprint = fingerprintAction(action, params, target, context);
-  if (fingerprint !== entry.fingerprint) {
-    approvalStore.delete(tokenId);
-    return { ok: false, reason: 'context_changed' };
-  }
-  entry.used = true;
+  const check = validateApprovalEntry(tokenId, action, params, target, context);
+  if (!check.ok) return check;
+  const { entry } = check;
+  if (entry.status !== APPROVAL_STATUS.APPROVED) return { ok: false, reason: 'token_not_approved' };
+  entry.status = APPROVAL_STATUS.CONSUMED;
   approvalStore.delete(tokenId);
-  return { ok: true };
+  return { ok: true, status: entry.status };
 }
 
-/** Revoke all tokens (called on emergency stop / user take-control). */
+/** Revoke all pending and approved tokens (called on emergency stop / user take-control). */
 export function revokeAllApprovals() {
   const count = approvalStore.size;
   approvalStore.clear();
   return { revoked: count };
 }
 
-/** List pending (unused, not expired) approval requests — for diagnostics. */
-export function listPendingApprovals() {
-  const now = Date.now();
-  const pending = [];
+/** List active (pending or approved, unexpired) approval tokens — for diagnostics. */
+export function listActiveApprovals() {
+  purgeExpiredApprovals();
+  const active = [];
   for (const entry of approvalStore.values()) {
-    if (!entry.used && now <= entry.expiresAt) {
-      pending.push({ tokenId: entry.tokenId, riskLevel: entry.riskLevel, expiresAt: entry.expiresAt });
+    if (entry.status === APPROVAL_STATUS.PENDING || entry.status === APPROVAL_STATUS.APPROVED) {
+      active.push({
+        tokenId: entry.tokenId,
+        action: entry.action,
+        riskLevel: entry.riskLevel,
+        status: entry.status,
+        expiresAt: entry.expiresAt,
+        approvedAt: entry.approvedAt,
+      });
     }
   }
-  return pending;
+  return active;
+}
+
+/** List pending (not yet approved, unexpired) approval requests — for diagnostics. */
+export function listPendingApprovals() {
+  return listActiveApprovals().filter(entry => entry.status === APPROVAL_STATUS.PENDING);
 }
 
 // ── Audit log ──────────────────────────────────────────────────────────────
@@ -256,7 +311,7 @@ export function configureAuditLog(filePath) {
  * Append one record to the audit log.  Non-blocking — errors are silently swallowed
  * so audit never interrupts execution.
  *
- * @param {'gate_pass'|'gate_block'|'approval_issued'|'approval_consumed'|'approval_expired'|'approval_revoked'|'emergency_stop'} event
+ * @param {'gate_pass'|'gate_block'|'approval_issued'|'approval_approved'|'approval_consumed'|'approval_expired'|'approval_revoked'|'emergency_stop'} event
  * @param {object} detail
  */
 export async function auditLog(event, detail) {
@@ -306,7 +361,7 @@ export function registerSafetyGateTools(server, { schema: z, dataRoot }) {
 
   server.registerTool('safety_request_approval', {
     title: 'Request Approval for High/Critical Action',
-    description: 'Issue an approval token for a HIGH or CRITICAL risk action. Present the returned tokenId and details to the user. The user must confirm before the action runs.',
+    description: 'Issue a pending approval token for a HIGH or CRITICAL risk action. Present the returned tokenId and details to the user. Confirm with safety_consume_approval before passing tokenId to the target tool.',
     inputSchema: z.object({
       action: z.string().min(1),
       params: z.record(z.string(), z.unknown()).optional(),
@@ -316,15 +371,16 @@ export function registerSafetyGateTools(server, { schema: z, dataRoot }) {
       impact: z.string().max(2000).optional(),
     }),
   }, async ({ action, params = {}, target, context, riskLevel, impact }) => {
-    const actualRisk = classifyRisk(action, params);
-    const rank = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
-    if (rank[riskLevel] < rank[actualRisk]) return fail(`Requested approval level ${riskLevel} is below classified risk ${actualRisk}.`);
+    const cleanParams = sanitizeGateParams(params);
+    const actualRisk = classifyRisk(action, cleanParams);
+    if (RISK_ORDER[riskLevel] < RISK_ORDER[actualRisk]) return fail(`Requested approval level ${riskLevel} is below classified risk ${actualRisk}.`);
     if (!requiresApproval(actualRisk)) return fail(`Risk level ${actualRisk} does not require approval.`);
-    const effectiveRisk = rank[riskLevel] > rank[actualRisk] ? riskLevel : actualRisk;
-    const { tokenId, fingerprint, expiresAt } = issueApprovalRequest(action, params, target, context, effectiveRisk);
+    const effectiveRisk = riskLevel;
+    const { tokenId, fingerprint, expiresAt, status } = issueApprovalRequest(action, cleanParams, target, context, effectiveRisk);
     await auditLog('approval_issued', { action, riskLevel: effectiveRisk, tokenId, target, impact });
     return output({
       tokenId,
+      status,
       fingerprint,
       action,
       riskLevel: effectiveRisk,
@@ -332,14 +388,14 @@ export function registerSafetyGateTools(server, { schema: z, dataRoot }) {
       impact: impact ?? null,
       expiresAt: new Date(expiresAt).toISOString(),
       message: effectiveRisk === 'CRITICAL'
-        ? `CRITICAL action requires explicit confirmation. Target: ${target ?? 'unknown'}. Impact: ${impact ?? 'unspecified'}. Approve with tokenId within 2 minutes.`
-        : `HIGH risk action requires user approval. Approve with tokenId within 2 minutes.`,
+        ? `CRITICAL action requires explicit confirmation. Target: ${target ?? 'unknown'}. Impact: ${impact ?? 'unspecified'}. Confirm with safety_consume_approval, then pass tokenId as __approvalToken within 2 minutes.`
+        : `HIGH risk action requires user approval. Confirm with safety_consume_approval, then pass tokenId as __approvalToken within 2 minutes.`,
     });
   });
 
   server.registerTool('safety_consume_approval', {
-    title: 'Consume Approval Token',
-    description: 'Validate and consume an approval token before executing a HIGH or CRITICAL action. Fails if the token is expired, already used, or the context has changed.',
+    title: 'Confirm User Approval Token',
+    description: 'Verify and record user approval for a pending HIGH or CRITICAL token without deleting it. The token stays valid (status: approved) until the target tool consumes it once.',
     inputSchema: z.object({
       tokenId: z.string().uuid(),
       action: z.string().min(1),
@@ -348,18 +404,33 @@ export function registerSafetyGateTools(server, { schema: z, dataRoot }) {
       context: z.string().max(2000).optional(),
     }),
   }, async ({ tokenId, action, params = {}, target, context }) => {
-    const result = consumeApproval(tokenId, action, params, target, context);
+    const cleanParams = sanitizeGateParams(params);
+    const result = approveApproval(tokenId, action, cleanParams, target, context);
     if (result.ok) {
-      await auditLog('approval_consumed', { action, tokenId, target });
-      return output({ ok: true, action, target });
+      await auditLog('approval_approved', { action, tokenId, target });
+      return output({
+        ok: true,
+        status: result.status,
+        tokenId,
+        action,
+        target: target ?? null,
+        expiresAt: new Date(result.expiresAt).toISOString(),
+        message: 'User approval confirmed. Token remains active until consumed once by the target tool.',
+      });
     }
-    await auditLog('gate_block', { action, tokenId, reason: result.reason, target });
+    await auditLog(result.reason === 'token_expired' ? 'approval_expired' : 'gate_block', { action, tokenId, reason: result.reason, target });
     return fail(`Approval rejected: ${result.reason}`);
   });
 
   server.registerTool('safety_pending_approvals', {
     title: 'List Pending Approvals',
-    description: 'List all currently pending, unexpired approval tokens.',
+    description: 'List all currently active, unexpired approval tokens grouped by pending and approved status.',
     inputSchema: z.object({}),
-  }, async () => output({ pending: listPendingApprovals() }));
+  }, async () => {
+    const active = listActiveApprovals();
+    return output({
+      pending: active.filter(entry => entry.status === APPROVAL_STATUS.PENDING),
+      approved: active.filter(entry => entry.status === APPROVAL_STATUS.APPROVED),
+    });
+  });
 }

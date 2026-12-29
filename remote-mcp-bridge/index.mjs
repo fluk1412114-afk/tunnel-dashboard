@@ -91,14 +91,17 @@ server.registerTool = (name, config, handler) => {
     const token = typeof rawInput.__approvalToken === 'string' ? rawInput.__approvalToken : '';
     const verdict = token ? consumeApproval(token, name, cleanInput, rawInput.__approvalTarget ?? null, rawInput.__approvalContext ?? null) : { ok: false, reason: 'token_missing' };
     if (!verdict.ok) {
-      void auditLog('gate_block', { tool: name, riskLevel, reason: verdict.reason });
-      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'approval_required', tool: name, riskLevel, reason: verdict.reason, message: `Tool "${name}" is classified ${riskLevel}. Request approval with safety_request_approval and pass the returned tokenId as __approvalToken.` }) }] };
+      void auditLog(verdict.reason === 'token_expired' ? 'approval_expired' : 'gate_block', { tool: name, riskLevel, reason: verdict.reason });
+      const message = verdict.reason === 'token_not_approved'
+        ? `Tool "${name}" is classified ${riskLevel}. Approval token is still pending; confirm it with safety_consume_approval before calling the tool.`
+        : `Tool "${name}" is classified ${riskLevel}. Request approval with safety_request_approval, confirm with safety_consume_approval, and pass the returned tokenId as __approvalToken.`;
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'approval_required', tool: name, riskLevel, reason: verdict.reason, message }) }] };
     }
-    void auditLog('approval_consumed', { tool: name, riskLevel });
-    // Strip gate-only keys before forwarding to the tool handler.
-    args = [cleanInput, ...args.slice(1)];
+    void auditLog('approval_consumed', { tool: name, riskLevel, tokenId: token });
     void auditLog('gate_pass', { tool: name, riskLevel });
   }
+  // Strip gate-only keys before forwarding to the tool handler.
+  args = [cleanInput, ...args.slice(1)];
   const input = cleanInput;
   activeToolCalls++;
   const started = Date.now();
@@ -288,6 +291,8 @@ function takeControl(reason) {
   }
   controlState.owner = 'USER';
   cancelPendingDesktop('Action cancelled: user took control of the desktop.');
+  const { revoked } = revokeAllApprovals();
+  if (revoked > 0) void auditLog('approval_revoked', { reason, revoked });
   // Stop only a running interactive legacy worker (to abort an in-flight action).
   // When idle or only capturing a screenshot, keep the hook/hotkey host alive so
   // observation continues while the user owns control; ESC is the one-way handoff key.
@@ -323,9 +328,9 @@ const controlApi = {
   returnControl: reason => returnControl(reason || 'tool'),
   emergencyStop: () => {
     takeControl('emergencyStop');
-    // Phase 2+5: halt the task queue and revoke all pending approvals.
+    // Phase 2+5: halt the task queue; takeControl() already revoked pending/approved tokens.
     activateSafetyStop('emergency_stop');
-    revokeAllApprovals();
+    void auditLog('emergency_stop', { reason: 'emergency_stop' });
   },
   setSessionActive: active => {
     controlState.sessionActive = Boolean(active);

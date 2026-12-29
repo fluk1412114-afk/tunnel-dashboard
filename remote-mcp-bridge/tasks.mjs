@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { revokeAllApprovals, auditLog } from './safety-gate.mjs';
 
 const MAX_TASKS = 200;
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
@@ -336,6 +337,8 @@ export function registerTaskTools(server, { dataRoot, schema: z, inputRequired, 
   }, async ({ reason }) => {
     try {
       activateSafetyStop(reason);
+      const { revoked } = revokeAllApprovals();
+      if (revoked > 0) void auditLog('approval_revoked', { reason, revoked });
       const tasks = await load();
       const now = new Date().toISOString();
       let stoppedTasks = 0;

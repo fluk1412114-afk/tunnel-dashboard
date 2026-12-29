@@ -176,12 +176,12 @@ public static class RemoteBridgeInputGuard {
   [StructLayout(LayoutKind.Sequential)] private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptX; public int ptY; }
   [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int idHook, HookProc callback, IntPtr hMod, uint threadId);
   [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
-  [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+
   [DllImport("user32.dll")] private static extern int GetMessage(out MSG msg, IntPtr hWnd, uint filterMin, uint filterMax);
   [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);
   [DllImport("user32.dll")] private static extern IntPtr DispatchMessage(ref MSG msg);
-  private const int WH_KEYBOARD_LL = 13; private const int WH_MOUSE_LL = 14; private const uint WM_HOTKEY = 0x0312;
-  private const int HOTKEY_TAKE = 0x5441; private const int HOTKEY_RETURN = 0x5442;
+  private const int WH_KEYBOARD_LL = 13; private const int WH_MOUSE_LL = 14; private const int WM_KEYDOWN = 0x0100; private const int WM_SYSKEYDOWN = 0x0104;
+
   private static HookProc keyboardProc;
   private static HookProc mouseProc;
   private static long suppressUntil;
@@ -207,17 +207,12 @@ public static class RemoteBridgeInputGuard {
     IntPtr keyboard = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardProc, IntPtr.Zero, 0);
     IntPtr mouse = SetWindowsHookEx(WH_MOUSE_LL, mouseProc, IntPtr.Zero, 0);
     HooksActive = keyboard != IntPtr.Zero && mouse != IntPtr.Zero;
-    bool take = RegisterHotKey(IntPtr.Zero, HOTKEY_TAKE, 0x0001 | 0x0002, 0x51);
-    bool ret = RegisterHotKey(IntPtr.Zero, HOTKEY_RETURN, 0x0001 | 0x0002, 0x52);
-    HotkeysActive = take && ret;
+    // ESC yields desktop control to the user through the low-level keyboard hook.
+    // The key is passed through to the foreground application; no resume hotkey is registered.
+    HotkeysActive = HooksActive;
     RemoteBridgeNative.WriteLine("{\"event\":\"controlGuard\",\"active\":" + (HooksActive ? "true" : "false") + ",\"hotkeys\":" + (HotkeysActive ? "true" : "false") + "}");
     MSG msg;
     while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
-      if (msg.message == WM_HOTKEY) {
-        int id = msg.wParam.ToInt32();
-        string name = id == HOTKEY_TAKE ? "takeControl" : (id == HOTKEY_RETURN ? "returnControl" : "unknown");
-        RemoteBridgeNative.WriteLine("{\"event\":\"hotkey\",\"name\":\"" + name + "\"}");
-      }
     }
   }
   private static void ReportUserInput(string kind) {
@@ -239,7 +234,17 @@ public static class RemoteBridgeInputGuard {
     return Marshal.ReadIntPtr(lParam, extraOffset).ToInt64() == (long)RemoteBridgeNative.TdTag;
   }
   private static IntPtr KeyboardHook(int nCode, IntPtr wParam, IntPtr lParam) {
-    if (nCode >= 0 && !IsOwnInjected(lParam, 16)) ReportUserInput("keyboard");
+    if (nCode >= 0 && !IsOwnInjected(lParam, 16)) {
+      int message = wParam.ToInt32();
+      int virtualKey = Marshal.ReadInt32(lParam);
+      if (virtualKey == 0x1B && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)) {
+        if (DateTime.UtcNow.Ticks >= System.Threading.Interlocked.Read(ref suppressUntil)) {
+          RemoteBridgeNative.WriteLine("{\"event\":\"hotkey\",\"name\":\"takeControl\"}");
+        }
+      } else {
+        ReportUserInput("keyboard");
+      }
+    }
     return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
   }
   private static IntPtr MouseHook(int nCode, IntPtr wParam, IntPtr lParam) {

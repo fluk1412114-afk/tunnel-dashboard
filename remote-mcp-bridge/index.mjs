@@ -289,11 +289,11 @@ function takeControl(reason) {
   cancelPendingDesktop('Action cancelled: user took control of the desktop.');
   // Stop only a running interactive legacy worker (to abort an in-flight action).
   // When idle or only capturing a screenshot, keep the hook/hotkey host alive so
-  // observation continues and Ctrl+Alt+R keeps working.
+  // observation continues while the user owns control; ESC is the one-way handoff key.
   const inFlight = desktopWorker?.currentAction;
   if (inFlight && !isObservationAction(inFlight)) {
     void stopDesktopWorker().catch(() => {}).finally(() => {
-      // Keep a fresh idle hook host alive so Ctrl+Alt+R can still return control.
+      // Keep a fresh idle hook host alive so screen observation remains available after ESC yields control.
       if (controlState.owner === 'USER') { try { startDesktopWorker(); } catch { } }
     });
   }

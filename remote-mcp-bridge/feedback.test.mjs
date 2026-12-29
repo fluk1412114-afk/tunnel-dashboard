@@ -132,7 +132,7 @@ assert.equal(statusInfo.lastAction.status, 'failed');
 
 // Default (feedback=false) keeps the plain-text output and reports the legacy fallback path.
 actionBehavior = async () => 'CLICK_OK';
-assert.equal((await fbCall('computer_click', { x: 1, y: 2 })).content[0].text, 'CLICK_OK [source: legacy]');
+assert.equal((await fbCall('computer_click', { x: 1, y: 2 })).content[0].text, 'CLICK_OK');
 
 // A compound sequence keeps focus and all input actions inside one MCP call.
 const sequenceActions = [];

@@ -36,19 +36,19 @@ function setup({ foreground = { windowHandle: '123456', processId: 4321, title: 
   return { handlers, calls, setOwner: value => { currentOwner = value; } };
 }
 
-test('computer_start maximizes the foreground Edge window before perception starts', async () => {
+test('computer_start maximizes the foreground Edge window and leaves perception idle', async () => {
   const app = setup({ foreground: { windowHandle: '987654', processId: 1234, processName: 'msedge', title: 'Example - Microsoft Edge' } });
   const started = JSON.parse((await app.handlers.get('computer_start')()).content[0].text);
   assert.deepEqual(started.browserWindow, { detected: true, maximized: true, processId: 1234, title: 'Example - Microsoft Edge' });
   assert.deepEqual(app.calls.find(([name]) => name === 'MaximizeWindow'), ['MaximizeWindow', { windowHandle: '987654', processId: 1234, processName: 'msedge', title: 'Example - Microsoft Edge' }]);
-  assert.ok(app.calls.findIndex(([name]) => name === 'MaximizeWindow') < app.calls.findIndex(([name]) => name === 'stream-start'));
+  assert.equal(app.calls.some(([name]) => name === 'stream-start'), false, 'session startup must not activate screen perception');
 });
 test('computer_stop restores the exact window captured at computer_start', async () => {
   const app = setup();
   const started = JSON.parse((await app.handlers.get('computer_start')()).content[0].text);
   assert.equal(started.returnToOrigin, true);
-  assert.deepEqual(started.visualPerception, { active: true, fps: 8, background: true });
-  assert.deepEqual(app.calls.find(([name]) => name === 'stream-start'), ['stream-start', { fps: 8, quality: 55, maxWidth: 1280, background: true }]);
+  assert.deepEqual(started.visualPerception, { active: false, mode: 'on-demand', reason: 'idle_until_visual_request' });
+  assert.equal(app.calls.some(([name]) => name === 'stream-start'), false);
   const stopped = JSON.parse((await app.handlers.get('computer_stop')()).content[0].text);
   assert.equal(stopped.returnToOrigin.restored, true);
   assert.equal(stopped.overlayCleared, true);

@@ -67,6 +67,21 @@ test('Theme tokens define every variable the UI consumes', () => {
   assert.match(block[1], /--td-muted:#5f6975!important/);
 });
 
+test('Frosted Slate Glass defines one authoritative palette per theme', () => {
+  const palettes = { light: [], dark: [] };
+  for (const match of ui.matchAll(/body\[data-theme="(light|dark)"\]\s*\{([^{}]*)\}/g)) {
+    const [, theme, declarations] = match;
+    if (/--td-bg\s*:/.test(declarations) && /!important/.test(declarations)) {
+      palettes[theme].push(declarations);
+    }
+  }
+  assert.equal(palettes.light.length, 1, 'Light Mode must have one authoritative token palette');
+  assert.equal(palettes.dark.length, 1, 'Dark Mode must have one authoritative token palette');
+  assert.match(palettes.light[0], /--td-bg:\s*#F3F3F3/i);
+  assert.match(palettes.dark[0], /--td-bg:\s*#0D1316/i);
+  assert.match(palettes.light[0], /--td-accent:\s*#527FA8/i);
+  assert.match(palettes.dark[0], /--td-accent:\s*#78AFA2/i);
+});
 test('Light theme keeps a single card surface per page', () => {
   const block = ui.match(/<style id="td-theme-tokens">([\s\S]*?)<\/style>/)[1];
   assert.match(block, /\.page-panel\{background:transparent!important;border:0!important;box-shadow:none!important/);
@@ -289,4 +304,20 @@ test('HTTP /api/logs/archives/clean rejects requests unless confirm is exactly t
     const result = await response.json();
     assert.match(result.error, /Explicit confirmation is required/);
   }
+});
+
+test('TD keeps functional motion for controls and progress while suppressing decorative motion', () => {
+  assert.match(ui, /TD FUNCTIONAL MOTION: restore state and progress feedback only/);
+  assert.match(ui, /\.td-chat-drawer\s*\{\s*transition:\s*transform \.22s ease !important/);
+  assert.match(ui, /\.process-switch::after[\s\S]*?transition:\s*transform \.15s ease !important/);
+  assert.match(ui, /\.ctx-progress > span[\s\S]*?transition:\s*width \.25s ease !important/);
+  assert.match(ui, /\.progress-track span\s*\{\s*animation:\s*installPulse 1\.2s ease-in-out infinite alternate !important/);
+  assert.match(ui, /\.ai-activity-indicator\[data-state="thinking"\][\s\S]*?animation:\s*aiActivityIndicatorPulse 1\.2s ease-in-out infinite !important/);
+  assert.match(ui, /prefers-reduced-motion:\s*reduce/);
+  assert.doesNotMatch(ui, /scroll-behavior\s*:\s*smooth/i);
+  assert.match(ui, /\.td-chat-drawer\.open\s*\{\s*transform:\s*translateX\(0\)/);
+  assert.match(ui, /process-switch\[aria-checked=/);
+});
+test('TD navigation toolbar CSS block closes before following selectors', () => {
+  assert.equal((ui.match(/body\[data-theme\] \.nav-toolbar>\.nav-chips\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\);width:100%;max-width:100%;\}/g) || []).length, 2);
 });

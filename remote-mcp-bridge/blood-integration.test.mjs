@@ -46,7 +46,7 @@ const text = result => {
 const bloodEnabled = run => ({ enabled: true, run });
 const bloodDown = { enabled: false, error: 'worker not ready' };
 
-test('computer_click uses Blood by default and reports source blood', async () => {
+test('computer_click uses the verified legacy pointer path', async () => {
   const { handlers, calls } = setup(Promise.resolve(bloodEnabled(async (action, options) => {
     calls.push({ action, options, via: 'blood' });
     return 'CLICK_OK';
@@ -54,33 +54,33 @@ test('computer_click uses Blood by default and reports source blood', async () =
   await handlers.get('computer_start')({});
   const result = text(await handlers.get('computer_click')({ x: 10, y: 20, button: 'left' }));
   assert.ok(result.output);
-  assert.equal(result.output, 'CLICK_OK');
-  assert.equal(calls.some(c => c.via === 'blood' && c.action === 'Click'), true);
-  assert.equal(calls.some(c => c.action === 'Click' && c.via === 'legacy'), false);
+  assert.equal(result.output, 'LEGACY_Click');
+  assert.equal(calls.some(c => c.via === 'blood' && c.action === 'Click'), false);
+  assert.equal(calls.some(c => c.action === 'Click' && !c.via), true);
 });
 
-test('computer_move uses Blood by default', async () => {
+test('computer_move uses the verified legacy pointer path', async () => {
   const { handlers, calls } = setup(Promise.resolve(bloodEnabled(async action => { calls.push({ action }); return 'MOVE_OK'; })));
   await handlers.get('computer_start')({});
   const result = text(await handlers.get('computer_move')({ x: 5, y: 6, coordinateSpace: 'physical' }));
-  assert.equal(result.output, 'MOVE_OK');
-  assert.equal(calls.some(c => c.action === 'Move'), true);
+  assert.equal(result.output, 'LEGACY_Move');
+  assert.equal(calls.some(c => c.action === 'Move' && !c.via), true);
 });
 
 test('when Blood fails the action falls back to legacy and still succeeds', async () => {
   const { handlers, calls } = setup(Promise.resolve(bloodEnabled(async () => { throw new Error('worker died'); })));
   await handlers.get('computer_start')({});
-  const result = text(await handlers.get('computer_click')({ x: 1, y: 2, button: 'left' }));
+  const result = text(await handlers.get('computer_keypress')({ keys: '{ENTER}' }));
   assert.ok(result.output);
-  assert.ok(result.output.startsWith('LEGACY_Click'));
-  assert.equal(calls.filter(c => c.action === 'Click').length, 1, 'legacy should execute once');
+  assert.ok(result.output.startsWith('LEGACY_KeyPress'));
+  assert.equal(calls.filter(c => c.action === 'KeyPress').length, 1, 'legacy should execute once');
 });
 
 test('when Blood is unavailable the tool uses legacy', async () => {
   const { handlers, calls } = setup(Promise.resolve(bloodDown));
   await handlers.get('computer_start')({});
   const result = text(await handlers.get('computer_click')({ x: 3, y: 4, button: 'right' }));
-  assert.ok(result.output.startsWith('LEGACY_Click [source: legacy]'));
+  assert.equal(result.output, 'LEGACY_Click');
   assert.equal(calls.filter(c => c.action === 'Click').length, 1);
 });
 
@@ -100,29 +100,29 @@ test('computer_type uses Blood by default', async () => {
   assert.equal(calls.some(c => c.action === 'TypeText'), true);
 });
 
-test('computer_scroll uses Blood by default', async () => {
+test('computer_scroll uses the verified legacy pointer path', async () => {
   const { handlers, calls } = setup(Promise.resolve(bloodEnabled(async action => { calls.push({ action }); return 'SCROLL_OK'; })));
   await handlers.get('computer_start')({});
   const result = text(await handlers.get('computer_scroll')({ x: 10, y: 20, delta: 1, coordinateSpace: 'physical' }));
-  assert.equal(result.output, 'SCROLL_OK');
-  assert.equal(calls.some(c => c.action === 'Scroll'), true);
+  assert.equal(result.output, 'LEGACY_Scroll');
+  assert.equal(calls.some(c => c.action === 'Scroll' && !c.via), true);
 });
 
 test('fallback to legacy is reported in the result payload', async () => {
   const { handlers } = setup(Promise.resolve(bloodEnabled(async () => { throw new Error('worker died'); })));
   await handlers.get('computer_start')({});
-  const result = text(await handlers.get('computer_move')({ x: 7, y: 8, coordinateSpace: 'physical', feedback: true }));
-  assert.equal(result.output, 'LEGACY_Move');
+  const result = text(await handlers.get('computer_keypress')({ keys: '{ENTER}', feedback: true }));
+  assert.equal(result.output, 'LEGACY_KeyPress');
   assert.equal(result.source, 'legacy');
   assert.ok(String(result.bloodError).includes('worker died'));
 });
 
 
-test("production wiring passes the blood worker promise and tools use it", async () => {
+test("production wiring keeps pointer actions on the verified legacy path", async () => {
   const { handlers, calls } = setup(Promise.resolve(bloodEnabled(async action => { calls.push({ action }); return 'BLOOD_OK'; })));
   await handlers.get('computer_start')({});
   const result = text(await handlers.get('computer_click')({ x: 1, y: 2, button: 'left' }));
-  assert.equal(result.output, 'BLOOD_OK');
+  assert.equal(result.output, 'LEGACY_Click');
   assert.equal(calls.some(c => c.action === 'Click'), true);
 });
 
@@ -139,9 +139,9 @@ test("bloodApi provider function is re-invoked so a worker can start after hando
     ? { enabled: false, error: 'worker not ready' }
     : bloodEnabled(async action => { actions.push({ action }); return 'BLOOD_OK'; })));
   await handlers.get('computer_start')({});
-  const first = text(await handlers.get('computer_click')({ x: 1, y: 2, button: 'left' }));
-  assert.ok(first.output.startsWith('LEGACY_Click'));
-  const second = text(await handlers.get('computer_click')({ x: 1, y: 2, button: 'left' }));
+  const first = text(await handlers.get('computer_keypress')({ keys: '{ENTER}' }));
+  assert.ok(first.output.startsWith('LEGACY_KeyPress'));
+  const second = text(await handlers.get('computer_keypress')({ keys: '{ENTER}' }));
   assert.equal(second.output, 'BLOOD_OK');
   assert.equal(calls, 2);
 });

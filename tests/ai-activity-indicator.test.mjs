@@ -22,9 +22,9 @@ test('AI activity indicator maps only real job statuses', () => {
   assert.match(fn, /state='idle';label='Idle'/);
 });
 
-test('AI activity indicator has clay styling and reduced-motion guard', () => {
+test('AI activity indicator keeps state styling and active-state feedback', () => {
   assert.match(ui, /\.ai-activity-indicator\[data-state="thinking"\]/);
   assert.match(ui, /@keyframes aiActivityIndicatorPulse/);
-  assert.match(ui, /prefers-reduced-motion: reduce/);
+  assert.match(ui, /aiActivityIndicatorPulse 1\.2s ease-in-out infinite !important/);
   assert.match(ui, /\.ai-activity-indicator\[data-state="interrupted"\]/);
 });

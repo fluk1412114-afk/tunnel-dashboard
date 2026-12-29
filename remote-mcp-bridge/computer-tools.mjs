@@ -124,6 +124,13 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     if (!session?.active) throw new Error('Computer session is not active. Call computer_start first.');
     return session;
   };
+  // Keep perception fully idle until a tool explicitly requests visual context.
+  // Background mode is on-demand and does not launch the native continuous capture worker.
+  const ensureOnDemandPerception = () => {
+    const current = stream().snapshot?.() ?? { active: false };
+    if (!current.active) return stream().start({ fps: 2, quality: 45, maxWidth: 960, background: true, adaptiveFps: false });
+    return current;
+  };
   const capture = async () => {
     const file = path.join(os.tmpdir(), `td-computer-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.png`);
     try {
@@ -401,9 +408,8 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     }
     session = { id: String(++sessionSequence), active: true, startedAt: new Date().toISOString() };
     controlApi.setSessionActive(true);
-    let perception = { active: false, error: null };
-    try { const state = stream().start({ fps: 8, quality: 55, maxWidth: 1280, background: true }); perception = { active: true, fps: state.fps, background: true }; }
-    catch (error) { perception.error = String(error?.message || error); }
+    // Do not start screen perception with the session. Capture only on explicit visual requests.
+    const perception = { active: false, mode: 'on-demand', reason: 'idle_until_visual_request' };
     return textResult({ active: true, sessionId: session.id, startedAt: session.startedAt, owner: controlApi.status().owner, returnToOrigin: Boolean(originWindow), browserWindow, visualPerception: perception });
   });
 
@@ -475,23 +481,25 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     annotations: { destructiveHint: true, openWorldHint: false }
   }, async ({ processId, feedback }) => runDesktopAction('computer_focus', 'FocusWindow', { processId }, feedback, value => JSON.parse(value)));
 
+  // Keep pointer input on the verified desktop worker path. Blood can acknowledge mouse dispatch
+  // without reliably applying the normalized physical coordinates; keyboard/text remain Blood-routed.
   server.registerTool('computer_click', {
     description: 'Click a coordinate. Defaults to screenshot coordinates from computer_screenshot (maximum width 1648px); set coordinateSpace=physical for legacy physical pixels.',
     inputSchema: z.object({ x: z.number().int(), y: z.number().int(), coordinateSpace: z.enum(['screenshot', 'physical']).default('screenshot'), button: z.enum(['left', 'right', 'middle']).default('left'), ...feedbackParam }),
     annotations: { destructiveHint: true, openWorldHint: false }
-  }, async ({ x, y, coordinateSpace, button, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = runInteractive('Click', { ...point, button }); return runDesktopAction('computer_click', 'Click', { ...point, button }, feedback, v => v, execute); });
+  }, async ({ x, y, coordinateSpace, button, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = (name, opts, generation) => desktopAction(name, opts, generation); return runDesktopAction('computer_click', 'Click', { ...point, button }, feedback, v => v, execute); });
 
   server.registerTool('computer_move', {
     description: 'Move the pointer to a coordinate. Defaults to screenshot coordinates from computer_screenshot; set coordinateSpace=physical for physical pixels.',
     inputSchema: z.object({ x: z.number().int(), y: z.number().int(), coordinateSpace: z.enum(['screenshot', 'physical']).default('screenshot'), ...feedbackParam }),
     annotations: { destructiveHint: true, openWorldHint: false }
-  }, async ({ x, y, coordinateSpace, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = runInteractive('Move', point); return runDesktopAction('computer_move', 'Move', point, feedback, v => v, execute); });
+  }, async ({ x, y, coordinateSpace, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = (name, opts, generation) => desktopAction(name, opts, generation); return runDesktopAction('computer_move', 'Move', point, feedback, v => v, execute); });
 
   server.registerTool('computer_scroll', {
     description: 'Scroll at a coordinate. Defaults to screenshot coordinates from computer_screenshot; set coordinateSpace=physical for physical pixels. Positive delta scrolls up.',
     inputSchema: z.object({ x: z.number().int(), y: z.number().int(), coordinateSpace: z.enum(['screenshot', 'physical']).default('screenshot'), delta: z.number().int().min(-20).max(20), ...feedbackParam }),
     annotations: { destructiveHint: true, openWorldHint: false }
-  }, async ({ x, y, coordinateSpace, delta, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = runInteractive('Scroll', { ...point, delta }); return runDesktopAction('computer_scroll', 'Scroll', { ...point, delta }, feedback, v => v, execute); });
+  }, async ({ x, y, coordinateSpace, delta, feedback }) => { const point = coordinateSpace === 'screenshot' ? screenshotToPhysicalPoint(x, y, JSON.parse(await desktopAction('ScreenInfo'))) : { x, y }; const execute = (name, opts, generation) => desktopAction(name, opts, generation); return runDesktopAction('computer_scroll', 'Scroll', { ...point, delta }, feedback, v => v, execute); });
 
   server.registerTool('computer_type', {
     description: 'Paste text into the currently focused Windows control using the clipboard. Set feedback=true to also report whether the screen changed.',
@@ -692,6 +700,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     let error = null;
     try {
       requireSession();
+      ensureOnDemandPerception();
       const deadline = startedAt + durationMs;
       while (Date.now() < deadline && frames.length < maxFrames) {
         requireSession();
@@ -742,6 +751,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   }, async ({ maxAgeMs }) => {
     try {
       requireSession();
+      ensureOnDemandPerception();
       let latest = stream().latest();
       if (!latest || latest.ageMs > maxAgeMs) latest = await stream().refresh();
       if (!latest) return textResult({ status: 'warming_up', message: 'Background visual perception is starting. Retry shortly.' });
@@ -784,13 +794,13 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   }, async () => textResult({ ...controlApi.status(), sessionActive: Boolean(session?.active) }));
 
   server.registerTool('computer_take_control', {
-    description: 'Hand the desktop to the user: cancel queued and running AI interactive actions immediately, block AI interactive desktop actions, and set Control Owner to USER. Screen observation and the screen stream continue. The user can also trigger this with Ctrl+Alt+Q or with any physical keyboard input while AI owns control.',
+    description: 'Hand the desktop to the user: cancel queued and running AI interactive actions immediately, block AI interactive desktop actions, and set Control Owner to USER. Screen observation and the screen stream continue. Pressing ESC immediately hands control to the user while preserving screen observation.',
     inputSchema: z.object({}),
     annotations: { destructiveHint: false, openWorldHint: false }
   }, async () => textResult({ ...controlApi.takeControl('tool'), sessionActive: Boolean(session?.active) }));
 
   server.registerTool('computer_return_control', {
-    description: 'Return desktop control to the AI after the user agrees. Sets Control Owner to AI when a Computer Use session is active, otherwise NONE. The user can also trigger this with Ctrl+Alt+R.',
+    description: 'Return desktop control to the AI after the user agrees. Sets Control Owner to AI when a Computer Use session is active, otherwise NONE. The user can return control through the explicit computer_return_control action.',
     inputSchema: z.object({}),
     annotations: { destructiveHint: false, openWorldHint: false }
   }, async () => textResult({ ...controlApi.returnControl('tool'), sessionActive: Boolean(session?.active) }));

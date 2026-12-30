@@ -44,8 +44,11 @@ try {
   assert.equal(latest.frame[0], 0xff);
   assert.equal(latest.frame[1], 0xd8);
   const decoded = jpeg.decode(latest.frame);
-  assert.equal(decoded.width, 640);
-  assert.equal(decoded.height, 360);
+  // Scale follows the real display aspect ratio, so do not assume a 16:9 monitor.
+  const expectedWidth = Math.min(snapshot.nativeFrameWidth, 640);
+  const expectedHeight = Math.round(snapshot.nativeFrameHeight * expectedWidth / snapshot.nativeFrameWidth);
+  assert.equal(decoded.width, expectedWidth);
+  assert.equal(decoded.height, expectedHeight);
   const response = await fetch(`http://127.0.0.1:${port}/screen/latest`, { headers: { authorization: `Bearer ${stream.token}` } });
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /image\/jpeg/);

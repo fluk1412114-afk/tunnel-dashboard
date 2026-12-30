@@ -1,23 +1,23 @@
 {
-  "startedAt": "2026-12-26T18:53:03.633Z",
+  "startedAt": "2026-12-30T11:56:59.745Z",
   "scenarios": {
     "defaultNative": {
       "pass": true,
-      "nativePid": 16620,
+      "nativePid": 21604,
       "source": "native",
-      "nativeFrames": 1,
+      "nativeFrames": 2,
       "latest": {
         "status": 200,
         "width": 640,
-        "height": 360
+        "height": 800
       }
     },
     "quickStopStart": {
       "pass": true,
-      "firstPid": 16620,
-      "secondPid": 15940,
+      "firstPid": 21604,
+      "secondPid": 20692,
       "source": "native",
-      "nativeFrames": 1
+      "nativeFrames": 2
     },
     "crashFallback": {
       "pass": true,
@@ -55,36 +55,36 @@
         {
           "cycle": 1,
           "pass": true,
-          "nativePid": 9108,
-          "nativeFrames": 2
+          "nativePid": 20500,
+          "nativeFrames": 1
         },
         {
           "cycle": 2,
           "pass": true,
-          "nativePid": 19108,
+          "nativePid": 21224,
           "nativeFrames": 1
         },
         {
           "cycle": 3,
           "pass": true,
-          "nativePid": 19600,
+          "nativePid": 21608,
           "nativeFrames": 1
         },
         {
           "cycle": 4,
           "pass": true,
-          "nativePid": 9004,
-          "nativeFrames": 1
+          "nativePid": 12052,
+          "nativeFrames": 2
         },
         {
           "cycle": 5,
           "pass": true,
-          "nativePid": 11912,
-          "nativeFrames": 1
+          "nativePid": 21348,
+          "nativeFrames": 2
         }
       ]
     }
   },
-  "finishedAt": "2026-12-26T18:53:05.523Z",
+  "finishedAt": "2026-12-30T11:57:01.497Z",
   "pass": true
 }

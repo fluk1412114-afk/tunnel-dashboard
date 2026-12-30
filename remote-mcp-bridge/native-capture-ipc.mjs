@@ -1,4 +1,4 @@
-﻿import { createServer } from 'node:net';
+import { createServer } from 'node:net';
 
 const FRAME_MAGIC = 0x31444654;
 const PROTOCOL_VERSION = 1;

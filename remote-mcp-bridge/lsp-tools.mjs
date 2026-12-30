@@ -62,6 +62,13 @@ async function applyWorkspaceEdit(edit) {
   let fileCount = 0;
   for (const [uri, edits] of byUri.entries()) {
     const fp = uriToPath(uri);
+    // Path guard: only files inside the project root may be written by a workspace edit.
+    const resolvedRoot = path.resolve(rootPath);
+    const resolvedFp = path.resolve(fp);
+    const relative = path.relative(resolvedRoot, resolvedFp);
+    if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new Error('Workspace edit target is outside project root: ' + fp);
+    }
     let content;
     try { content = await fs.readFile(fp, 'utf8'); } catch { content = ''; }
     // Compute offsets once from the original text, then apply in descending order

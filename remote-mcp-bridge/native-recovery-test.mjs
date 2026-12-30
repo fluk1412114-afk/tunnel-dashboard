@@ -16,14 +16,14 @@ async function freePort() {
   return port;
 }
 
-function makeHeader({ magic = FRAME_MAGIC, version = 1, width = 2, height = 2, payloadBytes = 16, sequence = 1n, timestampQpc = 100n, qpcFrequency = 1000n } = {}) {
+function makeHeader({ magic = FRAME_MAGIC, version = 1, width = 2, height = 2, payloadBytes = 16, sequence = 1n, timestampQpc = 100n, qpcFrequency = 1000n, flags = 0 } = {}) {
   const header = Buffer.alloc(48);
   header.writeUInt32LE(magic, 0);
   header.writeUInt32LE(version, 4);
   header.writeUInt32LE(width, 8);
   header.writeUInt32LE(height, 12);
   header.writeUInt32LE(payloadBytes, 16);
-  header.writeUInt32LE(0, 20);
+  header.writeUInt32LE(flags, 20);
   header.writeBigUInt64LE(sequence, 24);
   header.writeBigUInt64LE(timestampQpc, 32);
   header.writeBigUInt64LE(qpcFrequency, 40);
@@ -110,6 +110,74 @@ async function runIpcFaultTests() {
     results.ipcTimeout = { pass: true, timeouts: snap.timeouts, error: errors[0] };
   }
 
+  // 6. Malformed dimensions/payload size are rejected
+  {
+    const errors = [];
+    const ipc = await startNativeCaptureIpc({ port: 0, onError: err => errors.push(err.message) });
+    const sock = createConnection(ipc.address.port, '127.0.0.1');
+    await new Promise(r => sock.once('connect', r));
+    sock.on('error', () => {});
+    sock.write(makeHeader({ width: 2, height: 2, payloadBytes: 15 }));
+    sock.write(Buffer.alloc(15));
+    await new Promise(r => sock.once('close', r));
+    await ipc.close();
+    assert.ok(errors.some(e => /Invalid native capture frame dimensions or payload size/i.test(e)), `Expected size error, got: ${errors}`);
+    results.invalidPayloadSize = { pass: true, error: errors[0] };
+  }
+
+  // 7. Reserved flags field is accepted with any value (no per-session token)
+  {
+    const errors = [];
+    const frames = [];
+    const ipc = await startNativeCaptureIpc({ port: 0, onFrame: f => frames.push(f), onError: err => errors.push(err.message) });
+    const sock = createConnection(ipc.address.port, '127.0.0.1');
+    await new Promise(r => sock.once('connect', r));
+    sock.on('error', () => {});
+    sock.write(Buffer.concat([makeHeader({ flags: 0xffffffff, sequence: 1n }), Buffer.alloc(16)]));
+    const deadline = Date.now() + 1000;
+    while (frames.length < 1 && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+    sock.destroy();
+    await ipc.close();
+    assert.equal(frames.length, 1);
+    assert.equal(frames[0].sequence, 1n);
+    assert.equal(errors.length, 0, errors.join('; '));
+    results.reservedFlags = { pass: true, frames: frames.length };
+  }
+
+  // 8. Closing a session closes its port; a new session can bind the same port again
+  {
+    const frames = [];
+    const first = await startNativeCaptureIpc({ port: 0, onFrame: f => frames.push(f) });
+    const port = first.address.port;
+    const sock = createConnection(port, '127.0.0.1');
+    await new Promise(r => sock.once('connect', r));
+    sock.on('error', () => {});
+    sock.write(Buffer.concat([makeHeader({ sequence: 1n }), Buffer.alloc(16)]));
+    const deadline = Date.now() + 1000;
+    while (frames.length < 1 && Date.now() < deadline) await new Promise(r => setTimeout(r, 5));
+    sock.destroy();
+    await first.close();
+    const outcome = await new Promise(resolve => {
+      const probe = createConnection(port, '127.0.0.1');
+      probe.once('connect', () => { probe.destroy(); resolve('connected'); });
+      probe.once('error', err => resolve(err.code || err.message));
+    });
+    assert.equal(outcome, 'ECONNREFUSED', `expected closed port, got ${outcome}`);
+    const secondFrames = [];
+    const second = await startNativeCaptureIpc({ port, onFrame: f => secondFrames.push(f) });
+    const sock2 = createConnection(port, '127.0.0.1');
+    await new Promise(r => sock2.once('connect', r));
+    sock2.on('error', () => {});
+    sock2.write(Buffer.concat([makeHeader({ sequence: 1n }), Buffer.alloc(16)]));
+    const deadline2 = Date.now() + 1000;
+    while (secondFrames.length < 1 && Date.now() < deadline2) await new Promise(r => setTimeout(r, 5));
+    sock2.destroy();
+    await second.close();
+    assert.equal(secondFrames.length, 1);
+    assert.equal(secondFrames[0].sequence, 1n);
+    results.sessionRestart = { pass: true, port, frames: frames.length, restartedFrames: secondFrames.length };
+  }
+
   return results;
 }
 
@@ -136,10 +204,9 @@ async function runFallbackAndCycleTests() {
       isBusy: () => false
     });
     try {
-      stream.start({ fps: 8, quality: 60, maxWidth: 640, background: false, adaptiveFps: false });
+      stream.start({ fps: 8, quality: 60, maxWidth: 640, background: true, adaptiveFps: false });
       const deadline = Date.now() + 5000;
       while (Date.now() < deadline && stream.snapshot().framesCaptured < 2) {
-        try { await stream.refresh(); } catch { }
         await new Promise(r => setTimeout(r, 50));
       }
       const res1 = await fetch(`http://127.0.0.1:${httpPort}/screen/latest`, { headers: { authorization: `Bearer ${stream.token}` } });
@@ -180,7 +247,7 @@ async function runFallbackAndCycleTests() {
       captureJpeg: async () => validLegacyJpeg,
       isBusy: () => false
     });
-    stream.start({ fps: 8, quality: 60, maxWidth: 640, background: false, adaptiveFps: false });
+    stream.start({ fps: 8, quality: 60, maxWidth: 640, background: true, adaptiveFps: false });
     await new Promise(r => setTimeout(r, 150));
     const snap = stream.snapshot();
     await stream.shutdown();

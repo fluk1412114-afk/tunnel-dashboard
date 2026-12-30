@@ -99,7 +99,7 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
   const baseUrl = `http://${host}:${port}`;
   const tokenFile = process.env.TUNNEL_DASHBOARD_SCREEN_TOKEN ? null : path.join(dataRoot, 'screen-stream-token.txt');
   const subscribers = new Set();
-  const state = { active: false, background: false, captureSource: 'legacy', nativeFrames: 0, nativeLastSequence: 0, nativeLastQpc: null, fps: 8, targetFps: 8, adaptiveFps: true, slowCaptureStreak: 0, fastCaptureStreak: 0, quality: 60, maxWidth: 1648, framesCaptured: 0, framesSent: 0, framesUnchanged: 0, framesDropped: 0, bytesSent: 0, captureErrors: 0, lastCaptureDurationMs: 0, averageCaptureDurationMs: 0, lastCaptureError: null, lastFrameAt: null, frameSequence: 0 };
+  const state = { active: false, background: false, captureSource: 'legacy', nativeFrames: 0, nativeLastSequence: 0, nativeLastQpc: null, nativeFrameWidth: 0, nativeFrameHeight: 0, fps: 8, targetFps: 8, adaptiveFps: true, slowCaptureStreak: 0, fastCaptureStreak: 0, quality: 60, maxWidth: 1648, framesCaptured: 0, framesSent: 0, framesUnchanged: 0, framesDropped: 0, bytesSent: 0, captureErrors: 0, lastCaptureDurationMs: 0, averageCaptureDurationMs: 0, lastCaptureError: null, lastFrameAt: null, frameSequence: 0 };
   const lastFrameBytes = () => lastFrame?.length || 0;
   let timer = null;
   let captureChain = Promise.resolve();
@@ -124,6 +124,8 @@ export async function startScreenStream({ dataRoot, captureJpeg, isBusy = () => 
     state.nativeFrames++;
     state.nativeLastSequence = Number(frame.sequence);
     state.nativeLastQpc = frame.timestampQpc.toString();
+    state.nativeFrameWidth = frame.width;
+    state.nativeFrameHeight = frame.height;
   }
 
   function encodeNativeRawFrame(broadcast) {

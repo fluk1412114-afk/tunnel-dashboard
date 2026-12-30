@@ -6,7 +6,7 @@ const WIDTH = 4;
 const HEIGHT = 2;
 const QPC = 10000000n;
 
-function makeFrame(sequence, fill) {
+function makeFrame(sequence, fill, flags = 0) {
   const pixels = Buffer.alloc(WIDTH * HEIGHT * 4, fill);
   const header = Buffer.alloc(48);
   header.writeUInt32LE(0x31444654, 0);
@@ -14,6 +14,7 @@ function makeFrame(sequence, fill) {
   header.writeUInt32LE(WIDTH, 8);
   header.writeUInt32LE(HEIGHT, 12);
   header.writeUInt32LE(pixels.length, 16);
+  header.writeUInt32LE(flags, 20);
   header.writeBigUInt64LE(BigInt(sequence), 24);
   header.writeBigUInt64LE(BigInt(sequence) * 1000n, 32);
   header.writeBigUInt64LE(QPC, 40);
@@ -48,7 +49,7 @@ try {
   session.on('error', () => {});
   await write(session, makeFrame(1, 1));
   await waitFor(() => seen.length >= 1);
-  await write(session, makeFrame(2, 2));
+  await write(session, makeFrame(2, 2, 0xdeadbeef));
   await waitFor(() => seen.length >= 2);
   session.end();
 

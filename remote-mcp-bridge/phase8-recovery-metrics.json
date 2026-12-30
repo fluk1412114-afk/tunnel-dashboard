@@ -1,6 +1,6 @@
 {
-  "startedAt": "2026-12-26T19:44:07.688Z",
-  "finishedAt": "2026-12-26T19:44:10.267Z",
+  "startedAt": "2026-12-30T11:56:30.713Z",
+  "finishedAt": "2026-12-30T11:56:47.932Z",
   "pass": true,
   "ipcFaults": {
     "invalidHeader": {
@@ -24,6 +24,20 @@
       "pass": true,
       "timeouts": 1,
       "error": "Native capture IPC idle timeout after 150ms"
+    },
+    "invalidPayloadSize": {
+      "pass": true,
+      "error": "Invalid native capture frame dimensions or payload size"
+    },
+    "reservedFlags": {
+      "pass": true,
+      "frames": 1
+    },
+    "sessionRestart": {
+      "pass": true,
+      "port": 53356,
+      "frames": 1,
+      "restartedFrames": 1
     }
   },
   "fallbackAndCycles": {
@@ -31,9 +45,9 @@
       {
         "round": 1,
         "pass": true,
-        "legacyCalls": 3,
-        "seq1": 2,
-        "seq2": 3,
+        "legacyCalls": 2,
+        "seq1": 1,
+        "seq2": 2,
         "status": 200,
         "decoded": "2x2",
         "lastError": null
@@ -41,9 +55,9 @@
       {
         "round": 2,
         "pass": true,
-        "legacyCalls": 3,
-        "seq1": 2,
-        "seq2": 3,
+        "legacyCalls": 2,
+        "seq1": 1,
+        "seq2": 2,
         "status": 200,
         "decoded": "2x2",
         "lastError": null
@@ -51,9 +65,9 @@
       {
         "round": 3,
         "pass": true,
-        "legacyCalls": 3,
-        "seq1": 2,
-        "seq2": 3,
+        "legacyCalls": 2,
+        "seq1": 1,
+        "seq2": 2,
         "status": 200,
         "decoded": "2x2",
         "lastError": null
@@ -64,31 +78,31 @@
         "cycle": 1,
         "pass": true,
         "framesCaptured": 0,
-        "rssBytes": 86065152
+        "rssBytes": 84537344
       },
       {
         "cycle": 2,
         "pass": true,
         "framesCaptured": 0,
-        "rssBytes": 86069248
+        "rssBytes": 84557824
       },
       {
         "cycle": 3,
         "pass": true,
         "framesCaptured": 0,
-        "rssBytes": 86085632
+        "rssBytes": 84557824
       },
       {
         "cycle": 4,
         "pass": true,
         "framesCaptured": 0,
-        "rssBytes": 86089728
+        "rssBytes": 84557824
       },
       {
         "cycle": 5,
         "pass": true,
         "framesCaptured": 0,
-        "rssBytes": 86089728
+        "rssBytes": 84652032
       }
     ]
   }

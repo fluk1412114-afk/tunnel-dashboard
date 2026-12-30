@@ -575,7 +575,7 @@ function ensureBloodWorker() {
   })();
   return bloodStarting;
 }
-ensureBloodWorker();
+if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0') ensureBloodWorker();
 registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0', screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi, bloodApi: ensureBloodWorker });
 // Phase 5: configure audit log and register safety-gate MCP tools.
 configureAuditLog(path.join(DATA_ROOT, 'safety-audit.jsonl'));

@@ -1,4 +1,5 @@
-﻿#include <winsock2.h>
+﻿#define _CRT_SECURE_NO_WARNINGS
+#include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <stdint.h>

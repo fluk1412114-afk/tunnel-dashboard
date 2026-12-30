@@ -359,7 +359,12 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       return errorResult(error);
     }
   };
-  // Returns an executor for one action. Blood is preferred; a Blood failure falls back to legacy.
+  // Blood engine status (ready, starting, unavailable, auth_failed, stopped).
+  let bloodStatus = 'starting';
+  const updateBloodStatus = (st) => { bloodStatus = st; };
+  const getBloodStatus = () => bloodStatus;
+
+  // Returns an executor for one action. Blood is preferred; auth failures fail closed, other failures fall back to legacy.
   const runInteractive = (actionName, options) => async (name, opts, expectedGeneration = null) => {
     const token = expectedGeneration && typeof expectedGeneration === 'object' ? expectedGeneration : expectedGeneration === null || expectedGeneration === undefined ? null : { generation: expectedGeneration };
     const legacyFallback = async bloodError => {
@@ -367,21 +372,47 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
       const output = await desktopAction(name, opts, token?.generation);
       return Object.assign(new String(output), { source: 'legacy', bloodError });
     };
-    if (!bloodApi) return legacyFallback('Blood API unavailable');
+    const failClosedError = (reason) => {
+      return { isError: true, content: [{ type: 'text', text: JSON.stringify({ status: 'blood_failed', reason, policy: 'fail_closed', action: name }) }] };
+    };
+    if (!bloodApi) {
+      updateBloodStatus('unavailable');
+      return legacyFallback('Blood API unavailable');
+    }
     let blood;
     try { blood = await (typeof bloodApi === 'function' ? bloodApi() : bloodApi); }
-    catch (error) { return legacyFallback(String(error?.message || error)); }
-    if (!blood?.enabled || !blood.run) return legacyFallback(String(blood?.error || 'Blood worker unavailable'));
+    catch (error) {
+      updateBloodStatus('unavailable');
+      return legacyFallback(String(error?.message || error));
+    }
+    if (!blood?.enabled || !blood.run) {
+      const isAuth = /auth/i.test(String(blood?.error || ''));
+      updateBloodStatus(isAuth ? 'auth_failed' : 'unavailable');
+      if (isAuth) return failClosedError(String(blood?.error || 'Blood worker unavailable'));
+      return legacyFallback(String(blood?.error || 'Blood worker unavailable'));
+    }
+    updateBloodStatus('ready');
     try {
       const guard = token ? () => controlApi.ensureAiAllowed(token) : null;
       return await blood.run(name, opts, guard);
     } catch (error) {
-      // Control cancellations must never fall back to legacy (an old action could resume after control returns).
       if (isControlCancellation(error)) throw error;
-      // Fail closed on Blood, then fall back to legacy and report the actual path.
+      if (/auth/i.test(String(error?.message || ''))) {
+        updateBloodStatus('auth_failed');
+        return failClosedError(String(error?.message || error));
+      }
+      updateBloodStatus('unavailable');
       return legacyFallback(String(error?.message || error));
     }
   };
+
+  server.registerTool('computer_blood_status', {
+    description: 'Show Blood engine status: ready, starting, unavailable, auth_failed, or stopped.',
+    inputSchema: z.object({}),
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async () => {
+    return { content: [{ type: 'text', text: JSON.stringify({ status: getBloodStatus() }) }] };
+  });
 
   server.registerTool('computer_start', {
     description: 'Start an explicit Computer Use session. Required before calling computer control tools. Captures the currently foreground application window so it can be restored when the session ends.',

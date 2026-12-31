@@ -1,0 +1,5 @@
+Package {
+    name: "td_native_spike"
+    version: "0.1.0"
+    entry: "td_native_spike.main"
+}

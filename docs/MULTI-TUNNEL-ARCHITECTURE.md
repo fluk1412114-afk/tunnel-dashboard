@@ -53,7 +53,7 @@ Suggested port allocation: reserve `25836` for the existing legacy instance, the
 3. A failed Tunnel must not stop, restart, or clear state belonging to another Tunnel.
 4. Verify PID ownership by executable path and expected command/profile before terminating a process.
 5. Never delete an instance directory while its process or Bridge is running. Require explicit stop and confirmation before deleting metadata/secrets; preserve logs/backups unless user explicitly requests deletion.
-6. Allocate unique local ports and pass the correct profile/instance environment to each Tunnel Client.
+6. Allocate unique local ports and pass the correct profile/instance environment to each Tunnel Client. Only the Legacy Bridge owns host-global desktop services (desktop input, Blood worker, screen stream/native capture); additional Tunnel Bridges are MCP-only so ports 38472, 38473, 47631 and 47632 are not duplicated.
 7. Bridge process environment must namespace all mutable paths (activity, usage, context, status) by instance. Keep Serena project selection explicit; do not silently share mutable session state.
 8. API Key encryption remains DPAPI machine-bound. Credential rotation for one instance must not change another instance's key.
 9. UI must display the selected instance clearly before destructive actions and show independent state per instance.

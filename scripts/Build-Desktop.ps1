@@ -27,6 +27,7 @@ $BackendResource = Join-Path $ResourceRoot 'backend'
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $BuildPortable = Join-Path $PSScriptRoot 'Build-Portable.ps1'
 $npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+$ExpectedBloodControlSha256 = '4D3A0189C6218DA4145159097F9C9B4F62DB344E942C900AAAE46631CEBFD56E'
 
 if (-not (Get-Command cargo.exe -ErrorAction SilentlyContinue) -or -not (Get-Command rustc.exe -ErrorAction SilentlyContinue)) {
     throw 'Rust toolchain is required. Install Rust with rustup, then reopen PowerShell.'
@@ -102,6 +103,11 @@ foreach ($required in @(
     if (-not (Test-Path (Join-Path $portableStage $required))) {
         throw "Portable backend staging directory is missing: $required"
     }
+}
+$stagedBloodExe = Join-Path $portableStage 'experiments\blood-computer-control\td-blood-control-v2.exe'
+$stagedBloodHash = (Get-FileHash -LiteralPath $stagedBloodExe -Algorithm SHA256).Hash
+if ($stagedBloodHash -ne $ExpectedBloodControlSha256) {
+    throw "Blood control executable hash mismatch: expected $ExpectedBloodControlSha256, got $stagedBloodHash"
 }
 
 New-Item -ItemType Directory -Force -Path $ResourceRoot | Out-Null
@@ -197,6 +203,18 @@ try {
     Pop-Location
 }
 
+$bundleDir = Join-Path $TauriRoot 'target/release/bundle'
+$releasesDir = Join-Path $ProjectRoot 'releases'
+New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
+$versionPattern = "(?<![0-9])$([regex]::Escape($rootVersion))(?![0-9])"
+$builtInstallers = @(Get-ChildItem -LiteralPath $bundleDir -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi') -and $_.Name -match $versionPattern })
+if ($builtInstallers.Count -eq 0) { throw "No installer found under $bundleDir" }
+foreach ($installer in $builtInstallers) {
+    $target = Join-Path $releasesDir $installer.Name
+    Copy-Item -LiteralPath $installer.FullName -Destination $target -Force
+    Write-Host "RELEASE_INSTALLER=$target"
+}
+
 Write-Host ''
 Write-Host 'DESKTOP_BUILD_SUCCESS'
-Write-Host "INSTALLERS=$TauriRoot/target/release/bundle"
+Write-Host "INSTALLERS=$bundleDir"

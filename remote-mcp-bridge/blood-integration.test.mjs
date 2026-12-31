@@ -133,6 +133,18 @@ test("null bloodApi falls back to legacy without throwing", async () => {
   assert.ok(result.output.startsWith('LEGACY_Click'));
   assert.equal(calls.filter(c => c.action === 'Click').length, 1);
 });
+test('computer_blood_status reports ready after a Blood action and unavailable after fallback', async () => {
+  const ready = setup(Promise.resolve(bloodEnabled(async () => 'KEY_OK')));
+  await ready.handlers.get('computer_start')({});
+  await ready.handlers.get('computer_keypress')({ keys: '{ENTER}' });
+  assert.equal(JSON.parse((await ready.handlers.get('computer_blood_status')({})).content[0].text).status, 'ready');
+
+  const down = setup(Promise.resolve(bloodDown));
+  await down.handlers.get('computer_start')({});
+  await down.handlers.get('computer_keypress')({ keys: '{ENTER}' });
+  assert.equal(JSON.parse((await down.handlers.get('computer_blood_status')({})).content[0].text).status, 'unavailable');
+});
+
 test("bloodApi provider function is re-invoked so a worker can start after handover", async () => {
   let calls = 0;
   const { handlers, calls: actions } = setup(async () => (++calls === 1

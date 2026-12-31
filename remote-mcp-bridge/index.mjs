@@ -41,6 +41,9 @@ const MEMORY_PROJECT = resolveMemoryProject();
 const server = new McpServer({ name: 'remote', version: '1.0.0' });
 const DATA_ROOT = path.resolve(process.env.TUNNEL_DASHBOARD_DATA_DIR || path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard'));
 const INSTANCE_ID = String(process.env.TUNNEL_DASHBOARD_INSTANCE_ID || 'legacy').replace(/[^a-zA-Z0-9_-]/g, '_');
+const IS_LEGACY_INSTANCE = INSTANCE_ID === 'legacy';
+// Desktop input, screen stream and Blood workers use host-global ports/files, so only the Legacy Bridge owns them.
+const DESKTOP_SERVICES_ENABLED = IS_LEGACY_INSTANCE && process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0';
 const USAGE_FILE = path.join(DATA_ROOT, 'usage.jsonl');
 const ACTIVITY_FILE = path.join(DATA_ROOT, 'activity.jsonl');
 const SESSION_USAGE_FILE = path.join(DATA_ROOT, 'session-usage.json');
@@ -526,9 +529,9 @@ server.registerTool('run_powershell', { description: 'Run one PowerShell command
 
 server.registerTool('run_powershell_batch', { description: 'Run up to 20 related PowerShell commands in one isolated PowerShell process. Commands share variables and working directory; this reduces repeated process startup overhead. Review every command because it can change system state.', inputSchema: z.object({ commands: z.array(z.string().min(1).max(12000)).min(1).max(20), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ commands, cwd = PROJECT_ROOT, timeoutMs = 30000 }, _extra, onOutput) => { try { const result = await runPowerShell(commands.join(String.fromCharCode(10)), cwd, timeoutMs, {}, onOutput); return textResult({ commandCount: commands.length, ...result }); } catch (e) { return errorResult(e); } });
 
-server.registerTool('desktop_screenshot', { description: 'Capture the full Windows virtual desktop as a PNG image.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const file = path.join(os.tmpdir(), `remote-bridge-${process.pid}-${Date.now()}.png`); try { await desktopAction('Screenshot', { outputPath: file }); const data = await fs.readFile(file); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { await fs.rm(file, { force: true }).catch(() => { }); } });
+if (IS_LEGACY_INSTANCE) server.registerTool('desktop_screenshot', { description: 'Capture the full Windows virtual desktop as a PNG image.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const file = path.join(os.tmpdir(), `remote-bridge-${process.pid}-${Date.now()}.png`); try { await desktopAction('Screenshot', { outputPath: file }); const data = await fs.readFile(file); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { await fs.rm(file, { force: true }).catch(() => { }); } });
 
-if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0') {
+if (DESKTOP_SERVICES_ENABLED) {
 server.registerTool('desktop_click', { description: 'Click a point on the Windows desktop. Coordinates are physical screen pixels.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), button: z.enum(['left', 'right', 'middle']).default('left') }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, button }) => { try { return textResult(await desktopAction('Click', { x, y, button })); } catch (e) { return errorResult(e); } });
 
 server.registerTool('desktop_scroll', { description: 'Scroll the Windows desktop at a screen coordinate. Positive delta scrolls up; negative delta scrolls down.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), delta: z.number().int().min(-20).max(20) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, delta }) => { try { return textResult(await desktopAction('Scroll', { x, y, delta })); } catch (e) { return errorResult(e); } });
@@ -585,8 +588,8 @@ function ensureBloodWorker() {
   })();
   return bloodStarting;
 }
-if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0') ensureBloodWorker();
-registerComputerTools({ server, z, desktopAction, fs, os, enabled: process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0', screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi, bloodApi: ensureBloodWorker });
+if (DESKTOP_SERVICES_ENABLED) ensureBloodWorker();
+registerComputerTools({ server, z, desktopAction, fs, os, enabled: DESKTOP_SERVICES_ENABLED, screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi, bloodApi: ensureBloodWorker });
 // Phase 5: configure audit log and register safety-gate MCP tools.
 configureAuditLog(path.join(DATA_ROOT, 'safety-audit.jsonl'));
 registerSafetyGateTools(server, { schema: z, dataRoot: DATA_ROOT });
@@ -595,7 +598,7 @@ setControlCheckHook(() => {
   if (controlApi.status().owner === 'USER') throw new Error('Action cancelled: user took control of the desktop.');
 });
 // Prewarm the persistent worker so the first desktop command does not pay the PowerShell startup cost.
-if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0') startDesktopWorker();
+if (DESKTOP_SERVICES_ENABLED) startDesktopWorker();
 
 const HANDOVER_PIPE = String.raw`\\.\pipe\TunnelDashboard-Bridge-${USER.replace(/[^a-zA-Z0-9_-]/g, '_')}${INSTANCE_ID === 'legacy' ? '' : '-'+INSTANCE_ID}`;
 let handoverServer = null;
@@ -779,7 +782,7 @@ process.once('SIGTERM', () => { void shutdownBridge('SIGTERM'); });
 const transport = new StdioServerTransport();
 await server.connect(transport);
 claudeHttpShutdown = await startClaudeHttpGateway({ toolDefinitions, dataRoot: DATA_ROOT, getScreenStream: () => screenStream });
-if (process.env.TUNNEL_DASHBOARD_ENABLE_DESKTOP_CONTROL !== '0' && process.env.TUNNEL_DASHBOARD_SCREEN_STREAM !== '0') {
+if (DESKTOP_SERVICES_ENABLED && process.env.TUNNEL_DASHBOARD_SCREEN_STREAM !== '0') {
   try {
     screenStream = await startScreenStream({ dataRoot: DATA_ROOT, captureJpeg: captureJpegFrame, isBusy: () => interactiveActions > 0 || feedbackCaptures > 0 });
     screenStreamShutdown = screenStream.shutdown;

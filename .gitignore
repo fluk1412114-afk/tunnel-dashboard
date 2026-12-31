@@ -59,3 +59,10 @@ releases/
 # Local-only agent skills (do not publish to GitHub)
 /.agents/skills/superpowers/
 /.agents/skills/ponytail/
+
+# Local archives, imported agent packs, and generated experiment artefacts
+_archive/
+/.agents/skills/pstack/
+*.err
+experiments/blood-native-capture/*.exe
+experiments/blood-native-capture/live-service/*.lib

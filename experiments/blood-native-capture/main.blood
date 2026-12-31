@@ -1,0 +1,85 @@
+namespace td_native_capture
+
+extern service WinScreen {
+    fn width() -> u32 = "td_virtual_width"
+    fn height() -> u32 = "td_virtual_height"
+    fn init(width: u32, height: u32) -> i32 = "td_capture_init"
+    fn next(@ptr mut out: [u8], capacity: u32, @ptr mut sequence: [u64], @ptr mut captured_at: [u64]) -> i32 = "td_capture_next"
+    fn close() -> i32 = "td_capture_close"
+    fn ipc_connect() -> i32 = "td_ipc_connect"
+    fn ipc_publish(@ptr data: [u8], length: u32, width: u32, height: u32, sequence: u64, captured_at: u64) -> i32 = "td_ipc_publish"
+    fn ipc_close() -> i32 = "td_ipc_close"
+    fn counter() -> u64 = "td_qpc_now"
+    fn frequency() -> u64 = "td_qpc_frequency"
+}
+
+pub fn checksum(bytes: [u8]) -> u64 {
+    let hash: u64 = 14695981039346656037u64
+    for byte in bytes {
+        hash = (hash ^ byte.to_u64()).wrapping_mul(1099511628211u64)
+    }
+    hash
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { WinScreen } {
+        let width: u32 = WinScreen.width()
+        let height: u32 = WinScreen.height()
+        if width == 0u32 || height == 0u32 {
+            std.sys.Stdio.eprintln("CAPTURE_FAILED,invalid_desktop_dimensions")
+        } else {
+            let byte_count: u64 = width.to_u64() * height.to_u64() * 4u64
+            let pixels = Vec.filled<u8>(byte_count, 0u8)
+            let sequence: Vec<u64> = [0u64]
+            let captured_at: Vec<u64> = [0u64]
+            let frames: u64 = 300u64
+            let captured: u64 = 0u64
+            let status: i32 = WinScreen.init(width, height)
+            let ipc_status: i32 = if status == 0 { WinScreen.ipc_connect() } else { status }
+            let frequency = WinScreen.frequency()
+            let started = WinScreen.counter()
+            let first_timestamp: u64 = 0u64
+            let last_timestamp: u64 = 0u64
+            while captured < frames && status == 0 && ipc_status == 0 {
+                status = WinScreen.next(mut pixels, byte_count.to_u32(), mut sequence, mut captured_at)
+                if status == 0 {
+                    if sequence[0] != captured + 1u64 {
+                        status = -1i32
+                    } else {
+                        status = WinScreen.ipc_publish(pixels.view_of(), byte_count.to_u32(), width, height, sequence[0], captured_at[0])
+                    }
+                    if status == 0 {
+                        if captured == 0u64 {
+                            first_timestamp = captured_at[0]
+                        }
+                        last_timestamp = captured_at[0]
+                        captured = captured + 1u64
+                    }
+                }
+            }
+            let finished = WinScreen.counter()
+            let ipc_close_status = WinScreen.ipc_close()
+            let close_status = WinScreen.close()
+            if status == 0 && ipc_status == 0 && ipc_close_status == 0 && close_status == 0 && frequency > 0u64 {
+                let elapsed_us = ((finished - started) * 1000000u64) / frequency
+                let span_us = ((last_timestamp - first_timestamp) * 1000000u64) / frequency
+                let hash = checksum(pixels.view_of())
+                std.sys.Stdio.write_out("IPC_CAPTURE_OK,${width},${height},${byte_count},${captured},${elapsed_us},${span_us},${sequence[0]},${hash}\n")?
+            } else {
+                WinScreen.ipc_close()
+                WinScreen.close()
+                std.sys.Stdio.eprintln("IPC_CAPTURE_FAILED,${status},${ipc_status},${ipc_close_status},${close_status},${captured}")
+            }
+        }
+    }
+}
+
+test "capture buffer dimensions are correct" {
+    let pixels = Vec.filled<u8>(1920u64 * 1080u64 * 4u64, 0u8)
+    assert pixels.len() == 8294400u64
+}
+
+test "checksum is deterministic" {
+    let bytes: Vec<u8> = [1u8, 2u8, 3u8]
+    assert checksum(bytes.view_of()) == checksum(bytes.view_of())
+}

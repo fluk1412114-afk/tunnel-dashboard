@@ -1,0 +1,50 @@
+﻿namespace td_native_spike
+
+pub fn analyze_frames(previous: Vec<u8>, current: Vec<u8>) -> (u64, u64, u64, u64) {
+    let pixel_count: u64 = current.len() / 4u64
+    let i: u64 = 0u64
+    let luma_sum: u64 = 0u64
+    let edge_count: u64 = 0u64
+    let changed_pixels: u64 = 0u64
+    let delta_sum: u64 = 0u64
+    let previous_luma: u64 = 0u64
+    while i < pixel_count {
+        let offset: u64 = i * 4u64
+        let blue: u64 = current[offset].to_u64()
+        let green: u64 = current[offset + 1u64].to_u64()
+        let red: u64 = current[offset + 2u64].to_u64()
+        let old_blue: u64 = previous[offset].to_u64()
+        let old_green: u64 = previous[offset + 1u64].to_u64()
+        let old_red: u64 = previous[offset + 2u64].to_u64()
+        let luma: u64 = (red * 77u64 + green * 150u64 + blue * 29u64) >> 8u64
+        let old_luma: u64 = (old_red * 77u64 + old_green * 150u64 + old_blue * 29u64) >> 8u64
+        luma_sum = luma_sum + luma
+        if i % 1920u64 != 0u64 {
+            let edge_delta = if luma > previous_luma { luma - previous_luma } else { previous_luma - luma }
+            if edge_delta >= 24u64 { edge_count = edge_count + 1u64 }
+        }
+        let frame_delta = if luma > old_luma { luma - old_luma } else { old_luma - luma }
+        if frame_delta >= 16u64 { changed_pixels = changed_pixels + 1u64 }
+        delta_sum = delta_sum + frame_delta
+        previous_luma = luma
+        i = i + 1u64
+    }
+    (luma_sum, edge_count, changed_pixels, delta_sum)
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let previous = std.sys.Fs.read("screen-frame-a.bin")?
+    let current = std.sys.Fs.read("screen-frame-b.bin")?
+    let result = analyze_frames(previous, current)
+    std.sys.Stdio.write_out("${result.0},${result.1},${result.2},${result.3}\n")?
+}
+
+test "frame analysis detects a changed pixel" {
+    let previous: Vec<u8> = [0u8, 0u8, 0u8, 255u8, 0u8, 0u8, 0u8, 255u8]
+    let current: Vec<u8> = [0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 255u8, 255u8]
+    let result = analyze_frames(previous, current)
+    assert result.0 == 255u64
+    assert result.1 == 1u64
+    assert result.2 == 1u64
+    assert result.3 == 255u64
+}

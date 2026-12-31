@@ -61,6 +61,10 @@ server.mjs serves the Dashboard and coordinates the local Tunnel Client. The Tun
 
 Keep `remote-mcp-bridge/` as an internal module with its own package.json and lockfile. Do not flatten its files into the project root or launch a second copy manually while the Tunnel Client owns the Bridge process. The Windows Desktop installer bundles this module and the portable Node.js runtime as application resources; user data remains in AppData.
 
+## Blood experiment clone
+
+The separate `Tunnel Dashboard (TD) BLOOD` folder is the Blood experiment clone. It is not the source of truth and is excluded from portable and desktop builds (`scripts/Build-Portable.ps1`). Blood native artefacts used by TD live in `experiments/`: `blood-native-capture/live-service/` and `blood-computer-control/`. Update TD first, then copy any needed experiment report or helper into `experiments/` with its path unchanged.
+
 ## Data and safety boundaries
 
 Credentials, Tunnel profiles, usage counters, and operational logs stay in the Windows user profile under AppData/LocalAppData. They are not part of the project source. A folder relocation must be treated as a coordinated migration and verified against the Tunnel profile, scheduled tasks, Serena configuration, and all launch scripts.

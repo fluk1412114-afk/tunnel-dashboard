@@ -31,7 +31,7 @@ const {
 // ── Risk classification ───────────────────────────────────────────────────
 
 test('LOW risk actions pass without approval', () => {
-  for (const action of ['Screenshot', 'ScreenInfo', 'GetWindows', 'Scroll', 'computer_observe', 'computer_scroll', 'computer_wait_change']) {
+  for (const action of ['Screenshot', 'ScreenInfo', 'GetWindows', 'Scroll', 'computer_observe', 'computer_scroll', 'computer_wait_change', 'computer_blood_status']) {
     assert.equal(classifyRisk(action), RISK.LOW, `expected LOW for ${action}`);
     assert.equal(requiresApproval(classifyRisk(action)), false, `${action} should not require approval`);
   }

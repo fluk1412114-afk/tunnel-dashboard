@@ -8,6 +8,7 @@ $BuildStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $PackageDir = Join-Path $BuildRoot "TunnelDashboard-$BuildStamp"
 # Pinned production native capture binary; update together with experiments/README.md.
 $ExpectedNativeCaptureSha256 = '4213883F93832FD2D8CFF0F833B8CC4B2D867FB9B8D1288EF721493F0A54288E'
+$ExpectedBloodControlSha256 = '4D3A0189C6218DA4145159097F9C9B4F62DB344E942C900AAAE46631CEBFD56E'
 $LockPath = Join-Path $BuildRoot 'build.lock'
 $lockStream = $null
 $ownsLock = $false
@@ -71,17 +72,43 @@ try {
         (Join-Path $ProjectRoot 'apps/desktop/dist'),
         (Join-Path $ProjectRoot 'apps/desktop/src-tauri/target'),
         (Join-Path $ProjectRoot 'apps/desktop/src-tauri/resources'),
-        (Join-Path $ProjectRoot 'apps/desktop/src-tauri/icons')
+        (Join-Path $ProjectRoot 'apps/desktop/src-tauri/icons'),
+        (Join-Path $ProjectRoot 'experiments/blood-native-spike')
     )
-    $copyArgs = @($ProjectRoot,$PackageDir,'/E','/COPY:DAT','/DCOPY:DAT','/R:1','/W:1','/NFL','/NDL','/NJH','/NJS','/NP','/XD') + $excludedDirectories + @('/XF','API_KEY.txt','.env','.env.*')
+    # Non-production experiment binaries and logs are not shipped.
+    $excludedFiles = @('API_KEY.txt','.env','.env.*','*.log','*.err','td-native-capture.exe','td-persistent-capture.exe','phase5-stability.exe','phase6-ipc-capture.exe','td-blood-control.exe')
+    $copyArgs = @($ProjectRoot,$PackageDir,'/E','/COPY:DAT','/DCOPY:DAT','/R:1','/W:1','/NFL','/NDL','/NJH','/NJS','/NP','/XD') + $excludedDirectories + @('/XF') + $excludedFiles
     & $robocopy.Source @copyArgs
     if ($LASTEXITCODE -ge 8) { throw "Project staging copy failed with robocopy exit code $LASTEXITCODE." }
+
+    foreach ($relative in @(
+        'experiments/blood-native-spike',
+        'experiments/blood-native-capture/td-native-capture.exe',
+        'experiments/blood-native-capture/td-persistent-capture.exe',
+        'experiments/blood-native-capture/phase5-stability.exe',
+        'experiments/blood-native-capture/phase6-ipc-capture.exe',
+        'experiments/blood-computer-control/td-blood-control.exe'
+    )) {
+        $stagedExperimental = Join-Path $PackageDir $relative
+        if (Test-Path -LiteralPath $stagedExperimental) { Remove-Item -LiteralPath $stagedExperimental -Recurse -Force }
+        if (Test-Path -LiteralPath $stagedExperimental) { throw "Experimental exclusion failed: $relative" }
+    }
+    $stagedLogs = @(Get-ChildItem -LiteralPath $PackageDir -Recurse -Force -File -ErrorAction Stop | Where-Object { $_.Extension -in @('.log', '.err') })
+    if ($stagedLogs.Count -gt 0) { $stagedLogs | Remove-Item -Force }
+    $remainingLogs = @(Get-ChildItem -LiteralPath $PackageDir -Recurse -Force -File | Where-Object { $_.Extension -in @('.log', '.err') })
+    if ($remainingLogs.Count -gt 0) { throw "Log exclusion failed: $($remainingLogs.FullName -join ', ')" }
 
     $stagedNativeExe = Join-Path $PackageDir 'experiments/blood-native-capture/live-service/td-native-live.exe'
     if (-not (Test-Path -LiteralPath $stagedNativeExe)) { throw 'Native capture executable is missing from the staging directory.' }
     $stagedNativeHash = (Get-FileHash -LiteralPath $stagedNativeExe -Algorithm SHA256).Hash
     if ($stagedNativeHash -ne $ExpectedNativeCaptureSha256) {
         throw "Native capture executable hash mismatch: expected $ExpectedNativeCaptureSha256, got $stagedNativeHash"
+    }
+    $stagedBloodExe = Join-Path $PackageDir 'experiments/blood-computer-control/td-blood-control-v2.exe'
+    if (-not (Test-Path -LiteralPath $stagedBloodExe)) { throw 'Blood control executable is missing from the staging directory.' }
+    $stagedBloodHash = (Get-FileHash -LiteralPath $stagedBloodExe -Algorithm SHA256).Hash
+    if ($stagedBloodHash -ne $ExpectedBloodControlSha256) {
+        throw "Blood control executable hash mismatch: expected $ExpectedBloodControlSha256, got $stagedBloodHash"
     }
 
     foreach ($generatedPath in @(
@@ -196,6 +223,11 @@ try {
         if ($zipEntryCount -lt 100) { throw "ZIP appears incomplete: only $zipEntryCount entries." }
         $badEntries = @($zip.Entries | Where-Object { $_.FullName -match '(^|/)(API_KEY\.txt|\.env|\.env\.[^/]+)$' })
         if ($badEntries.Count -gt 0) { throw "ZIP contains secret files: $($badEntries.FullName -join ', ')" }
+        $badExperimentalEntries = @($zip.Entries | Where-Object {
+            $entryName = ($_.FullName -replace '\\','/').TrimStart('./')
+            $entryName -match '^experiments/blood-native-spike/' -or $entryName -match '^experiments/blood-native-capture/(td-native-capture|td-persistent-capture|phase5-stability|phase6-ipc-capture)\.exe$' -or $entryName -eq 'experiments/blood-computer-control/td-blood-control.exe' -or $entryName -match '\.(log|err)$'
+        })
+        if ($badExperimentalEntries.Count -gt 0) { throw "ZIP contains excluded experimental files: $($badExperimentalEntries.FullName -join ', ')" }
         $names = @($zip.Entries.FullName | ForEach-Object { ($_ -replace '\\','/').TrimStart('./') })
         foreach ($required in @(
             'runtime/node.exe',
@@ -217,7 +249,8 @@ try {
             'remote-mcp-bridge/memory-tools.mjs',
             'remote-mcp-bridge/node_modules/jpeg-js/package.json',
             'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
-            'experiments/blood-native-capture/live-service/td-native-live.exe'
+            'experiments/blood-native-capture/live-service/td-native-live.exe',
+            'experiments/blood-computer-control/td-blood-control-v2.exe'
         )) {
             if ($required -notin $names) { throw "Required package file is missing: $required" }
         }

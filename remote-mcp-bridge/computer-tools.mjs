@@ -365,6 +365,7 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
   const getBloodStatus = () => bloodStatus;
 
   // Returns an executor for one action. Blood is preferred; auth failures fail closed, other failures fall back to legacy.
+  // shortcut: pointer actions stay on the legacy worker until supervised Blood validation passes; move Click/Move/Scroll to Blood after that.
   const runInteractive = (actionName, options) => async (name, opts, expectedGeneration = null) => {
     const token = expectedGeneration && typeof expectedGeneration === 'object' ? expectedGeneration : expectedGeneration === null || expectedGeneration === undefined ? null : { generation: expectedGeneration };
     const legacyFallback = async bloodError => {

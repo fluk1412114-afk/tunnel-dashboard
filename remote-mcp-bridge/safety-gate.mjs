@@ -56,6 +56,7 @@ const ACTION_RISK_MAP = {
   computer_feedback_status: RISK.LOW,
   computer_stream_status: RISK.LOW,
   computer_control_status: RISK.LOW,
+  computer_blood_status: RISK.LOW,
   Scroll: RISK.LOW,
   computer_scroll: RISK.LOW,
   // MEDIUM

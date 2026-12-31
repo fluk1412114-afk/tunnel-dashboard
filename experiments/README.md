@@ -5,6 +5,7 @@ This directory contains engineering experiments and native binaries that the des
 ## Layout
 
 - `blood-native-capture/live-service/` — production native screen-capture binary and its Blood/C source inputs (`main.blood`, `package.blood`, `screen_capture.c`). The binary is built with Blood 0.0.23.
+- `blood-computer-control/` — production Blood desktop-control binary (`td-blood-control-v2.exe`) and its Blood/C source inputs. The older `td-blood-control.exe` is not shipped.
 
 ## Native capture binary
 
@@ -19,6 +20,12 @@ Do not move or replace the executable without updating all of these together:
 1. the pinned hash in `scripts/Build-Portable.ps1` and this file;
 2. the runtime lookup in `remote-mcp-bridge/screen-stream.mjs`, which resolves `../experiments/blood-native-capture/live-service/td-native-live.exe` from the bridge directory, or the `TUNNEL_DASHBOARD_NATIVE_CAPTURE_EXE` override;
 3. the required-file lists in `scripts/Build-Portable.ps1` and `scripts/Build-Desktop.ps1`.
+
+## Blood control binary
+
+- Production file: `blood-computer-control/td-blood-control-v2.exe`
+- Pinned SHA-256: `4D3A0189C6218DA4145159097F9C9B4F62DB344E942C900AAAE46631CEBFD56E`
+- `scripts/Build-Portable.ps1` and `scripts/Build-Desktop.ps1` verify this hash before packaging; `scripts/Validate-Desktop.ps1` verifies it too. Update the build scripts, `scripts/Validate-Desktop.ps1`, and this file together if the executable changes.
 
 ## Runtime switch
 

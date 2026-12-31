@@ -42,10 +42,18 @@ try {
         Write-Host "PASS Node syntax: $file"
     }
 
-    foreach ($required in @('remote-mcp-bridge/node_modules/jpeg-js/package.json','experiments/blood-native-capture/live-service/td-native-live.exe')) {
-        if (-not (Test-Path $required)) { throw "Required native capture file is missing: $required" }
+    foreach ($required in @('remote-mcp-bridge/node_modules/jpeg-js/package.json','experiments/blood-native-capture/live-service/td-native-live.exe','experiments/blood-computer-control/td-blood-control-v2.exe')) {
+        if (-not (Test-Path $required)) { throw "Required native file is missing: $required" }
     }
-    Write-Host 'PASS native capture files present'
+    $expectedHashes = @{
+        'experiments/blood-native-capture/live-service/td-native-live.exe' = '4213883F93832FD2D8CFF0F833B8CC4B2D867FB9B8D1288EF721493F0A54288E'
+        'experiments/blood-computer-control/td-blood-control-v2.exe' = '4D3A0189C6218DA4145159097F9C9B4F62DB344E942C900AAAE46631CEBFD56E'
+    }
+    foreach ($entry in $expectedHashes.GetEnumerator()) {
+        $actualHash = (Get-FileHash -LiteralPath $entry.Key -Algorithm SHA256).Hash
+        if ($actualHash -ne $entry.Value) { throw "Native executable hash mismatch for $($entry.Key): expected $($entry.Value), got $actualHash" }
+    }
+    Write-Host 'PASS native files present and hashes match'
 
     & npm.cmd test
     if ($LASTEXITCODE -ne 0) { throw 'Root test suite failed.' }

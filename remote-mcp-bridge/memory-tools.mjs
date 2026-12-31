@@ -1,17 +1,38 @@
 import * as fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
+const ownBackendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export function registerMemoryTools({ server, z, project }) {
-  const cli = path.join(project, 'scripts', 'td-memory.mjs');
+function resolveBackendRoot(backendRoot) {
+  if (backendRoot) return path.resolve(backendRoot);
+  if (process.env.TUNNEL_DASHBOARD_BACKEND_ROOT) return path.resolve(process.env.TUNNEL_DASHBOARD_BACKEND_ROOT);
+  return ownBackendRoot;
+}
+
+function resolveMemoryRoot(project, backendRoot) {
+  if (project) return path.resolve(project);
+  if (process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT) return path.resolve(process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT);
+  if (fsSync.existsSync(path.join(backendRoot, 'runtime', 'node.exe'))) {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'TunnelDashboard', 'memory');
+  }
+  if (process.env.TUNNEL_DASHBOARD_PROJECT) return path.resolve(process.env.TUNNEL_DASHBOARD_PROJECT);
+  return backendRoot;
+}
+
+export function registerMemoryTools({ server, z, project, backendRoot }) {
+  const resolvedBackendRoot = resolveBackendRoot(backendRoot);
+  const memoryRoot = resolveMemoryRoot(project, resolvedBackendRoot);
+  const cli = path.join(resolvedBackendRoot, 'scripts', 'td-memory.mjs');
   async function run(command, options = {}, input) {
     let temporary;
     try {
-      const args = [cli, command, '--root', project];
+      const args = [cli, command, '--root', memoryRoot];
       for (const [key, value] of Object.entries(options)) {
         if (value !== undefined) args.push('--' + key, value);
       }

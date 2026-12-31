@@ -168,10 +168,16 @@ fn start_backend(app: &AppHandle, root: &PathBuf) -> Result<Child, String> {
         })?;
 
     let mut command = Command::new(runtime);
+    let memory_root = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("TunnelDashboard")
+        .join("memory");
     command
         .arg(server)
         .current_dir(root)
         .env("TUNNEL_DASHBOARD_PROJECT", root)
+        .env("TUNNEL_DASHBOARD_MEMORY_PROJECT", memory_root)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr));

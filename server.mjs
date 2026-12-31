@@ -1,6 +1,7 @@
 import http from 'node:http';
 import {randomUUID,createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import {watch} from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -21,6 +22,21 @@ const PROFILE=path.join(process.env.APPDATA||'','tunnel-client','remote-mcp.yaml
 const EXE=path.join(process.env.APPDATA||'','MCPAIPluginTunnelManagerFlutter','bin','tunnel-client.exe');
 const BUNDLED_TUNNEL=path.join(ROOT,'remote-mcp-bridge','vendor','tunnel-client','tunnel-client.exe');
 const STORE=path.join(process.env.APPDATA||'','TunnelDashboard');
+const MEMORY_PROJECT = process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT
+  ? path.resolve(process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT)
+  : (existsSync(path.join(ROOT, 'runtime', 'node.exe'))
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'TunnelDashboard', 'memory')
+      : ROOT);
+async function ensureMemoryDefaults() {
+  const defaultBase = path.join(ROOT, 'docs', 'ai-memory');
+  const targetBase = path.join(MEMORY_PROJECT, 'docs', 'ai-memory');
+  if (path.resolve(defaultBase) === path.resolve(targetBase)) return;
+  if (!existsSync(defaultBase)) return;
+  await fs.mkdir(targetBase, { recursive: true });
+  await fs.cp(defaultBase, targetBase, { recursive: true, force: false, errorOnExist: false });
+}
+await ensureMemoryDefaults();
+process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT = MEMORY_PROJECT;
 const LOCAL_STORE=path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'TunnelDashboard');
 const CREDENTIAL=path.join(LOCAL_STORE,'api-key.dpapi');
 const AI_CREDENTIAL=path.join(LOCAL_STORE,'ai-model-key.dpapi');

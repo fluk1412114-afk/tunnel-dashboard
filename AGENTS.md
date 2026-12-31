@@ -66,3 +66,12 @@ Never cut: validation at trust boundaries, error handling that prevents data los
 - Avoid touching credentials, secrets, DPAPI-protected data, or per-user runtime data when a UI-only change is sufficient.
 - Validate relevant JavaScript syntax, focused tests, and the served Dashboard response after changes where applicable.
 - Report what was changed, what was actually tested, and what was not checked. Never claim visual inspection or a test that was not performed.
+
+## TD Central Memory: Progressive Agent Context
+
+- Before project work, run node scripts/td-memory.mjs memory_index, then read docs/ai-memory/core.md as the project-memory entry point. The index.md document explains the memory catalog.
+- Follow relevant mem:<topic> references from core.md and linked memory documents; read only the topic memories needed for the task.
+- Use the existing TD memory CLI (node scripts/td-memory.mjs memory_index, memory_read, memory_search) or the registered Bridge memory MCP tools. Do not create a parallel memory store.
+- Keep memories concise, durable and factual. Record stable project conventions, architecture invariants and non-obvious operational knowledge, not conversation transcripts or temporary task state.
+- Update memory through the revision-aware CLI/MCP write protocol. Read the latest revision first; preserve history and approval requirements for design decisions.
+- docs/ai-memory/ is the TD-native shared memory store. Do not depend on .serena/ being present. Source code and tests remain authoritative when memory conflicts with implementation.

@@ -91,6 +91,9 @@ foreach ($required in @(
     'remote-mcp-bridge/index.mjs',
     'remote-mcp-bridge/node_modules/@modelcontextprotocol/client/package.json',
     'remote-mcp-bridge/native-capture-ipc.mjs',
+    'scripts/td-memory.mjs',
+    'scripts/Stop-TunnelDashboardProcesses.ps1',
+    'docs/ai-memory/index.md',
     'remote-mcp-bridge/node_modules/jpeg-js/package.json',
     'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
     'experiments/blood-native-capture/live-service/td-native-live.exe',
@@ -115,6 +118,15 @@ Copy-Item -LiteralPath (Join-Path $portableStage 'bridge-readiness.mjs') -Destin
 $scriptsResource = Join-Path $tempResource 'scripts'
 New-Item -ItemType Directory -Force -Path $scriptsResource | Out-Null
 Copy-Item -LiteralPath (Join-Path $portableStage 'scripts\TunnelDashboard-Tray.ps1') -Destination $scriptsResource
+Copy-Item -LiteralPath (Join-Path $portableStage 'scripts\Stop-TunnelDashboardProcesses.ps1') -Destination $scriptsResource
+$tdMemorySource = Join-Path $portableStage 'scripts\td-memory.mjs'
+if (Test-Path -LiteralPath $tdMemorySource) { Copy-Item -LiteralPath $tdMemorySource -Destination $scriptsResource }
+$docsResource = Join-Path $tempResource 'docs'
+$memoryResource = Join-Path $docsResource 'ai-memory'
+New-Item -ItemType Directory -Force -Path $docsResource,$memoryResource | Out-Null
+if (Test-Path -LiteralPath (Join-Path $portableStage 'docs\ai-memory')) {
+    Copy-Item -Path (Join-Path $portableStage 'docs\ai-memory\*') -Destination $memoryResource -Recurse -Force
+}
 $trayIconSource = Join-Path $portableStage 'scripts\TunnelDashboard.ico'
 if (Test-Path -LiteralPath $trayIconSource) { Copy-Item -LiteralPath $trayIconSource -Destination $scriptsResource }
 $nativeResource = Join-Path $tempResource 'experiments\blood-native-capture\live-service'

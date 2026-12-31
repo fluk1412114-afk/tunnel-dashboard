@@ -4,6 +4,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import net from 'node:net';
 import * as z from 'zod/v4';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn, execFile } from 'node:child_process';
@@ -27,7 +28,16 @@ import { registerMemoryTools } from './memory-tools.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
-const PROJECT = path.resolve(process.env.TUNNEL_DASHBOARD_PROJECT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
+const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+function resolveMemoryProject() {
+  if (process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT) return path.resolve(process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT);
+  if (existsSync(path.join(BACKEND_ROOT, 'runtime', 'node.exe'))) {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'TunnelDashboard', 'memory');
+  }
+  return path.resolve(process.env.TUNNEL_DASHBOARD_PROJECT || BACKEND_ROOT);
+}
+const PROJECT_ROOT = path.resolve(process.env.TUNNEL_DASHBOARD_PROJECT || BACKEND_ROOT);
+const MEMORY_PROJECT = resolveMemoryProject();
 const server = new McpServer({ name: 'remote', version: '1.0.0' });
 const DATA_ROOT = path.resolve(process.env.TUNNEL_DASHBOARD_DATA_DIR || path.join(process.env.APPDATA || path.join(PROFILE, 'AppData', 'Roaming'), 'TunnelDashboard'));
 const INSTANCE_ID = String(process.env.TUNNEL_DASHBOARD_INSTANCE_ID || 'legacy').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -58,7 +68,7 @@ function buildActivityDetails(name, args) {
       .replace(/((?:--?|\/)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s+)(?:"[^"]*"|'[^']*'|[^\s]+)/gi, '$1[REDACTED]')
       .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED]')
       .slice(0, 5000);
-    return { kind: 'command', label: 'กำลังเรียกใช้คำสั่ง', command, cwd: String(input.cwd || PROJECT).slice(0, 1200) };
+    return { kind: 'command', label: 'กำลังเรียกใช้คำสั่ง', command, cwd: String(input.cwd || PROJECT_ROOT).slice(0, 1200) };
   }
   if (['read_file', 'read_multiple_files'].includes(toolName)) {
     const paths = Array.isArray(input.paths) ? input.paths : [filePath];
@@ -241,7 +251,7 @@ function powerShellGuardError(verdict) {
   if (verdict.reason === 'duplicate') return new Error('An identical PowerShell command is already running in this folder (PID ' + verdict.pid + '); wait for it to finish instead of starting a second one.');
   return new Error('PowerShell process limit reached (' + verdict.limit + ' concurrent). Wait for a running command to finish.');
 }
-async function runPowerShell(command, cwd = PROJECT, timeoutMs = 30000, extraEnv = {}, onOutput = () => {}) {
+async function runPowerShell(command, cwd = PROJECT_ROOT, timeoutMs = 30000, extraEnv = {}, onOutput = () => {}) {
   const working = await safePath(cwd, true);
   const guardKey = JSON.stringify([working, command]);
   const verdict = evaluatePowerShellGuard(guardKey);
@@ -512,9 +522,9 @@ server.registerTool('write_file', { description: 'Create or overwrite a UTF-8 te
 
 server.registerTool('create_directory', { description: 'Create a directory at any path accessible to the signed-in Windows user.', inputSchema: z.object({ path: z.string() }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, false); await fs.mkdir(target, { recursive: true }); return textResult({ created: target }); } catch (e) { return errorResult(e); } });
 
-server.registerTool('run_powershell', { description: 'Run one PowerShell command as the signed-in Windows user (not elevated). This can change system state, install software, or delete data. For multiple related commands, use run_powershell_batch to pay process startup cost once.', inputSchema: z.object({ command: z.string().min(1).max(12000), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ command, cwd = PROJECT, timeoutMs = 30000 }, _extra, onOutput) => { try { return textResult(await runPowerShell(command, cwd, timeoutMs, {}, onOutput)); } catch (e) { return errorResult(e); } });
+server.registerTool('run_powershell', { description: 'Run one PowerShell command as the signed-in Windows user (not elevated). This can change system state, install software, or delete data. For multiple related commands, use run_powershell_batch to pay process startup cost once.', inputSchema: z.object({ command: z.string().min(1).max(12000), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ command, cwd = PROJECT_ROOT, timeoutMs = 30000 }, _extra, onOutput) => { try { return textResult(await runPowerShell(command, cwd, timeoutMs, {}, onOutput)); } catch (e) { return errorResult(e); } });
 
-server.registerTool('run_powershell_batch', { description: 'Run up to 20 related PowerShell commands in one isolated PowerShell process. Commands share variables and working directory; this reduces repeated process startup overhead. Review every command because it can change system state.', inputSchema: z.object({ commands: z.array(z.string().min(1).max(12000)).min(1).max(20), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ commands, cwd = PROJECT, timeoutMs = 30000 }, _extra, onOutput) => { try { const result = await runPowerShell(commands.join(String.fromCharCode(10)), cwd, timeoutMs, {}, onOutput); return textResult({ commandCount: commands.length, ...result }); } catch (e) { return errorResult(e); } });
+server.registerTool('run_powershell_batch', { description: 'Run up to 20 related PowerShell commands in one isolated PowerShell process. Commands share variables and working directory; this reduces repeated process startup overhead. Review every command because it can change system state.', inputSchema: z.object({ commands: z.array(z.string().min(1).max(12000)).min(1).max(20), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ commands, cwd = PROJECT_ROOT, timeoutMs = 30000 }, _extra, onOutput) => { try { const result = await runPowerShell(commands.join(String.fromCharCode(10)), cwd, timeoutMs, {}, onOutput); return textResult({ commandCount: commands.length, ...result }); } catch (e) { return errorResult(e); } });
 
 server.registerTool('desktop_screenshot', { description: 'Capture the full Windows virtual desktop as a PNG image.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const file = path.join(os.tmpdir(), `remote-bridge-${process.pid}-${Date.now()}.png`); try { await desktopAction('Screenshot', { outputPath: file }); const data = await fs.readFile(file); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { await fs.rm(file, { force: true }).catch(() => { }); } });
 
@@ -707,11 +717,11 @@ async function startHandoverServer() {
 }
 
 await registerUpstreamTools(server);
-registerSkillsTools(server, { project: PROJECT, bridge: path.dirname(fileURLToPath(import.meta.url)), dataRoot: DATA_ROOT, schema: z });
+registerSkillsTools(server, { project: PROJECT_ROOT, bridge: path.dirname(fileURLToPath(import.meta.url)), dataRoot: DATA_ROOT, schema: z });
 registerTaskTools(server, { dataRoot: DATA_ROOT, schema: z, inputRequired, acceptedContent });
 registerCodeTools({ server, z, safePath, textResult, errorResult });
 registerLspTools({ server, z });
-registerMemoryTools({ server, z, project: PROJECT });
+registerMemoryTools({ server, z, project: MEMORY_PROJECT, backendRoot: BACKEND_ROOT });
 const googleDrive = registerGoogleDriveTools(server, { schema: z });
 googleDriveShutdown = () => googleDrive.shutdown();
 server.registerTool('work_trace', {

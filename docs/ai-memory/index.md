@@ -2,6 +2,21 @@
 
 Shared Markdown store for all agents working on Tunnel Dashboard (TD). This store is the source of project context. Source code remains authoritative for runtime behavior.
 
+## Agent memory discovery
+
+Use this directory as the TD-native progressive memory store. Start with core.md, then follow its mem: references only as needed. memory_index lists available documents; memory_read returns a document and its revision; memory_search searches their content. The local CLI and MCP tools use this same store and write protocol.
+
+### Entry point and topics
+
+- Core map (core.md) — repository/runtime map and security invariants; start here.
+- Conventions (conventions.md) — implementation, architecture and safety rules.
+- Tech stack (tech-stack.md) — supported runtimes, frameworks and build requirements.
+- Suggested commands (suggested-commands.md) — Windows commands for startup, tests and builds.
+- Task completion (task-completion.md) — validation and reporting requirements.
+- Memory maintenance (memory-maintenance.md) — progressive discovery and criteria for durable memory updates.
+
+The six topic documents are ordinary Markdown files in TD Central Memory, not Serena runtime state. Keep them concise and update them through the existing revision-aware memory CLI/MCP tools.
+
 ## Project overview
 
 TD is a Windows-focused local dashboard for Tunnel management, local tool integration, usage and logs. The web UI is shared with the Windows desktop shell. See [architecture](architecture.md) for component relationships.

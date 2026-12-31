@@ -262,7 +262,7 @@ export function createTunnelManager(options){
       const dataDir=usageDir(id);
       await fs.mkdir(dataDir,{recursive:true});
       await fs.rm(bridgeStatusFile(id),{force:true});
-      const env={...process.env,CONTROL_PLANE_API_KEY:key,TUNNEL_DASHBOARD_PROJECT:typeof project==='function'?await project():project,TUNNEL_DASHBOARD_SERENA_EXE:serenaExe,TUNNEL_DASHBOARD_STARTUP_ID:startupId,TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE:bridgeStatusFile(id),TUNNEL_DASHBOARD_DATA_DIR:dataDir,TUNNEL_DASHBOARD_INSTANCE_ID:id};
+      const env={...process.env,CONTROL_PLANE_API_KEY:key,TUNNEL_DASHBOARD_PROJECT:typeof project==='function'?await project():project,TUNNEL_DASHBOARD_MEMORY_PROJECT:process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT||'',TUNNEL_DASHBOARD_SERENA_EXE:serenaExe,TUNNEL_DASHBOARD_STARTUP_ID:startupId,TUNNEL_DASHBOARD_BRIDGE_STATUS_FILE:bridgeStatusFile(id),TUNNEL_DASHBOARD_DATA_DIR:dataDir,TUNNEL_DASHBOARD_INSTANCE_ID:id};
       const child=spawn(tunnelExe,['run','--profile-file',profileFile(id),'--log.file',logFile(id),'--log.format','json'],{cwd:path.dirname(profileFile(id)),env,stdio:'ignore',windowsHide:true});
       const processState={launchError:'',exitInfo:null};
       child.once('error',error=>{processState.launchError=error.message;});

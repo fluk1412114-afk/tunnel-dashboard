@@ -212,6 +212,9 @@ try {
             'remote-mcp-bridge/node_modules/@modelcontextprotocol/server/package.json',
             'remote-mcp-bridge/node_modules/zod/package.json',
             'remote-mcp-bridge/native-capture-ipc.mjs',
+            'scripts/td-memory.mjs',
+            'docs/ai-memory/index.md',
+            'remote-mcp-bridge/memory-tools.mjs',
             'remote-mcp-bridge/node_modules/jpeg-js/package.json',
             'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
             'experiments/blood-native-capture/live-service/td-native-live.exe'

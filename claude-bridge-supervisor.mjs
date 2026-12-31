@@ -76,6 +76,7 @@ export function createClaudeBridgeSupervisor({
           env: {
             ...process.env,
             TUNNEL_DASHBOARD_PROJECT: typeof project === 'function' ? await project() : project,
+            TUNNEL_DASHBOARD_MEMORY_PROJECT: process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT || '',
             TUNNEL_DASHBOARD_SERENA_EXE: serenaExe,
             TUNNEL_DASHBOARD_SERENA_ENABLED: (typeof serenaEnabled === 'function' ? await serenaEnabled() : serenaEnabled) ? '1' : '0',
             TUNNEL_DASHBOARD_DATA_DIR: dataRoot,

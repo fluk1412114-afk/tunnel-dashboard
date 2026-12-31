@@ -1,9 +1,19 @@
 import * as fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 
-const rootDefault = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const scriptRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const installedBackend = fsSync.existsSync(path.join(scriptRoot, 'runtime', 'node.exe'));
+const envMemoryProject = process.env.TUNNEL_DASHBOARD_MEMORY_PROJECT;
+const rootDefault = envMemoryProject
+  ? path.resolve(envMemoryProject)
+  : (installedBackend
+      ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'TunnelDashboard', 'memory')
+      : scriptRoot);
+const defaultMemoryBase = path.join(scriptRoot, 'docs', 'ai-memory');
 const args = process.argv.slice(2);
 const command = args.shift() ?? 'memory_index';
 const opts = {};
@@ -80,7 +90,14 @@ function handoff(data) {
   const list = a => a.length ? a.map(x => '- ' + x).join('\n') : '- None';
   return '# Current handoff\n\n- Agent: ' + data.agent + '\n- Date: ' + data.date + '\n- Status: active\n\n## Completed\n\n' + list(data.completed) + '\n\n## Remaining\n\n' + list(data.remaining) + '\n\n## Related files\n\n' + list(data.files) + '\n';
 }
+async function ensureDefaults() {
+  if (path.resolve(defaultMemoryBase) === path.resolve(base)) return;
+  if (!fsSync.existsSync(defaultMemoryBase)) return;
+  await fs.mkdir(base, { recursive: true });
+  await fs.cp(defaultMemoryBase, base, { recursive: true, force: false, errorOnExist: false });
+}
 async function main() {
+  await ensureDefaults();
   if (command === '--help' || command === 'help') return {
     commands: ['memory_index', 'memory_search --query TEXT', 'memory_read --file FILE', 'memory_create --file FILE --input PATH', 'memory_update --file FILE --input PATH --revision HASH', 'handoff_read', 'handoff_write --input JSON_PATH --revision HASH', 'handoff_complete --revision HASH', 'project_overview', 'project_architecture'],
     note: 'Updating design-decisions.md requires --approval REFERENCE. Use --root PATH to select a project root.'

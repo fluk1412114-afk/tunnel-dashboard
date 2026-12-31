@@ -24,6 +24,7 @@ import { startScreenStream } from './screen-stream.mjs';
 import { registerCodeTools } from './code-tools.mjs';
 import { registerLspTools } from './lsp-tools.mjs';
 import { registerMemoryTools } from './memory-tools.mjs';
+import { createPowerShellJobManager, registerPowerShellJobTools } from './background-jobs.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -63,7 +64,7 @@ function buildActivityDetails(name, args) {
   if (toolName === 'work_trace') return { kind: 'work-trace', action: String(input.action || ''), goal: String(input.goal || '').slice(0, 1000), summary: String(input.summary || '').slice(0, 2000), rationale: String(input.rationale || '').slice(0, 1500) };
   const rawPath = input.path ?? input.file_path ?? input.relative_path ?? input.filePath ?? input.relativePath ?? input.target_path ?? input.targetPath;
   const filePath = typeof rawPath === 'string' ? rawPath.slice(0, 1200) : '';
-  if (['run_powershell', 'run_powershell_batch', 'execute_shell_command', 'start_process'].includes(toolName)) {
+  if (['run_powershell', 'run_powershell_batch', 'run_powershell_start', 'execute_shell_command', 'start_process'].includes(toolName)) {
     const command = String(input.command || (Array.isArray(input.commands) ? input.commands.join(String.fromCharCode(10)) : ''))
       .replace(/(Bearer\s+)[^\s"']+/gi, '$1[REDACTED]')
       .replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|client[_-]?secret)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1[REDACTED]')
@@ -638,6 +639,19 @@ if (rawHarnessCredentials) {
   }
 }
 registerSafetyGateTools(server, { schema: z, dataRoot: DATA_ROOT });
+// Async background PowerShell jobs (reusable job manager).
+const powerShellJobManager = createPowerShellJobManager({
+  dataRoot: DATA_ROOT,
+  projectRoot: PROJECT_ROOT,
+  safePath,
+  stopSpawnedProcessTree,
+  auditLog,
+  activePowerShell,
+  evaluatePowerShellGuard,
+  powerShellGuardError,
+  instanceId: INSTANCE_ID,
+});
+registerPowerShellJobTools(server, z, powerShellJobManager);
 // Phase 2: install the safety-stop hook so task-queue checks shared-control ownership.
 setControlCheckHook(() => {
   if (controlApi.status().owner === 'USER') throw new Error('Action cancelled: user took control of the desktop.');
@@ -668,6 +682,7 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
     }
     process.stderr.write('[remote] Bridge shutdown: ' + reason + '; remaining tool calls=' + activeToolCalls + '\n');
     try { await telemetryQueue; } catch { }
+    try { await powerShellJobManager.shutdown(); } catch (error) { process.stderr.write('[remote] PowerShell jobs shutdown warning: ' + error.message + '\\n'); }
     try { await stopDesktopWorker(); }
     catch (error) { process.stderr.write('[remote] Desktop worker shutdown warning: ' + error.message + '\\n'); }
     try { await bloodApi?.worker?.close(); }

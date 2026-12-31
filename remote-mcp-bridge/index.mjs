@@ -25,6 +25,7 @@ import { registerCodeTools } from './code-tools.mjs';
 import { registerLspTools } from './lsp-tools.mjs';
 import { registerMemoryTools } from './memory-tools.mjs';
 import { createPowerShellJobManager, registerPowerShellJobTools } from './background-jobs.mjs';
+import { TOOL_META_KEY, withToolMetadata, buildToolRegistry, verifyToolRegistry } from './tool-registry.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -92,7 +93,11 @@ let activeTrace = null;
 let draining = false;
 const registerTool = server.registerTool.bind(server);
 const toolDefinitions = [];
+const toolMetadata = new Map();
 server.registerTool = (name, config, handler) => {
+  if (toolDefinitions.some(([registeredName]) => registeredName === name)) {
+    throw new Error('Duplicate tool registration: ' + name);
+  }
   const wrappedHandler = async (...args) => {
   if (draining) return { isError: true, content: [{ type: 'text', text: 'Bridge is draining for handover; retry on the active Bridge.' }] };
     // Phase 5: Safety Gate — HIGH and CRITICAL actions require explicit user approval before the tool handler runs.
@@ -195,7 +200,7 @@ server.registerTool = (name, config, handler) => {
   };
   // Extend each Zod tool schema centrally so MCP validation preserves gate-only fields.
   // Without this, Zod strips __approvalToken before the wrapper can verify it.
-  const registeredConfig = config?.inputSchema?.extend
+  let registeredConfig = config?.inputSchema?.extend
     ? { ...config, inputSchema: config.inputSchema.extend({
         __approvalToken: z.string().optional(),
         __harnessApprovalId: z.string().optional(),
@@ -204,8 +209,19 @@ server.registerTool = (name, config, handler) => {
         __approvalContext: z.string().max(2000).optional()
       }) }
     : config;
+  const suppliedMetadata = registeredConfig?._meta?.[TOOL_META_KEY];
+  const metadataComplete = suppliedMetadata &&
+    ['Computer Control', 'Development', 'System Operations', 'Memory & Skills', 'Task Runtime', 'Unified Security Gate', 'Upstream'].includes(suppliedMetadata.group) &&
+    typeof suppliedMetadata.sourceModule === 'string' && suppliedMetadata.sourceModule.trim() &&
+    ['read', 'write', 'run', 'delete', 'network', 'desktop'].includes(suppliedMetadata.capability);
+  const publishedMetadata = metadataComplete
+    ? suppliedMetadata
+    : { group: 'Unclassified', sourceModule: 'unknown', capability: 'unknown' };
+  registeredConfig = { ...registeredConfig, _meta: { ...(registeredConfig?._meta || {}), [TOOL_META_KEY]: publishedMetadata } };
+  const registered = registerTool(name, registeredConfig, wrappedHandler);
   toolDefinitions.push([name, registeredConfig, wrappedHandler]);
-  return registerTool(name, registeredConfig, wrappedHandler);
+  toolMetadata.set(name, publishedMetadata);
+  return registered;
 };
 
 async function safePath(input, mustExist = false) {
@@ -540,30 +556,32 @@ async function captureFeedbackFrame(options) {
   finally { feedbackCaptures--; }
 }
 
-server.registerTool('system_info', { description: 'Read basic Windows system, user, Node.js and memory information.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => textResult({ platform: os.platform(), release: os.release(), hostname: os.hostname(), user: USER, node: process.version, cwd: process.cwd(), totalMemory: os.totalmem(), freeMemory: os.freemem() }));
+const systemTools = withToolMetadata(server, { group: 'System Operations', sourceModule: 'index.mjs', capabilities: { system_info: 'read', list_directory: 'read', read_file: 'read', write_file: 'write', create_directory: 'write', run_powershell: 'run', run_powershell_batch: 'run' } });
+systemTools.registerTool('system_info', { description: 'Read basic Windows system, user, Node.js and memory information.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => textResult({ platform: os.platform(), release: os.release(), hostname: os.hostname(), user: USER, node: process.version, cwd: process.cwd(), totalMemory: os.totalmem(), freeMemory: os.freemem() }));
 
-server.registerTool('list_directory', { description: 'List files and folders at any path accessible to the signed-in Windows user.', inputSchema: z.object({ path: z.string() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, true); const entries = await fs.readdir(target, { withFileTypes: true }); return textResult(await Promise.all(entries.map(async e => { const full = path.join(target, e.name); let size = null; try { if (e.isFile()) size = (await fs.stat(full)).size; } catch { } return { name: e.name, type: e.isDirectory() ? 'directory' : 'file', size }; }))); } catch (e) { return errorResult(e); } });
+systemTools.registerTool('list_directory', { description: 'List files and folders at any path accessible to the signed-in Windows user.', inputSchema: z.object({ path: z.string() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, true); const entries = await fs.readdir(target, { withFileTypes: true }); return textResult(await Promise.all(entries.map(async e => { const full = path.join(target, e.name); let size = null; try { if (e.isFile()) size = (await fs.stat(full)).size; } catch { } return { name: e.name, type: e.isDirectory() ? 'directory' : 'file', size }; }))); } catch (e) { return errorResult(e); } });
 
-server.registerTool('read_file', { description: 'Read a UTF-8 text file at any path accessible to the signed-in Windows user. Avoid secrets and credential stores.', inputSchema: z.object({ path: z.string(), maxChars: z.number().int().min(1).max(50000).optional() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p, maxChars = 20000 }) => { try { const target = await safePath(p, true); const content = await fs.readFile(target, 'utf8'); return textResult(content.slice(0, maxChars) + (content.length > maxChars ? `\n...[truncated ${content.length - maxChars} chars]` : '')); } catch (e) { return errorResult(e); } });
+systemTools.registerTool('read_file', { description: 'Read a UTF-8 text file at any path accessible to the signed-in Windows user. Avoid secrets and credential stores.', inputSchema: z.object({ path: z.string(), maxChars: z.number().int().min(1).max(50000).optional() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p, maxChars = 20000 }) => { try { const target = await safePath(p, true); const content = await fs.readFile(target, 'utf8'); return textResult(content.slice(0, maxChars) + (content.length > maxChars ? `\n...[truncated ${content.length - maxChars} chars]` : '')); } catch (e) { return errorResult(e); } });
 
-server.registerTool('write_file', { description: 'Create or overwrite a UTF-8 text file at any path accessible to the signed-in Windows user. This changes files; confirm the intended path and content with the user.', inputSchema: z.object({ path: z.string(), content: z.string(), overwrite: z.boolean().default(false) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p, content, overwrite }) => { try { const target = await safePath(p, false); try { await fs.access(target); if (!overwrite) throw new Error('File already exists. Set overwrite=true only when replacement is intended.'); } catch (e) { if (e.message.includes('File already exists')) throw e; } await fs.writeFile(target, content, 'utf8'); return textResult({ written: target, bytes: Buffer.byteLength(content) }); } catch (e) { return errorResult(e); } });
+systemTools.registerTool('write_file', { description: 'Create or overwrite a UTF-8 text file at any path accessible to the signed-in Windows user. This changes files; confirm the intended path and content with the user.', inputSchema: z.object({ path: z.string(), content: z.string(), overwrite: z.boolean().default(false) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p, content, overwrite }) => { try { const target = await safePath(p, false); try { await fs.access(target); if (!overwrite) throw new Error('File already exists. Set overwrite=true only when replacement is intended.'); } catch (e) { if (e.message.includes('File already exists')) throw e; } await fs.writeFile(target, content, 'utf8'); return textResult({ written: target, bytes: Buffer.byteLength(content) }); } catch (e) { return errorResult(e); } });
 
-server.registerTool('create_directory', { description: 'Create a directory at any path accessible to the signed-in Windows user.', inputSchema: z.object({ path: z.string() }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, false); await fs.mkdir(target, { recursive: true }); return textResult({ created: target }); } catch (e) { return errorResult(e); } });
+systemTools.registerTool('create_directory', { description: 'Create a directory at any path accessible to the signed-in Windows user.', inputSchema: z.object({ path: z.string() }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, false); await fs.mkdir(target, { recursive: true }); return textResult({ created: target }); } catch (e) { return errorResult(e); } });
 
-server.registerTool('run_powershell', { description: 'Run one PowerShell command as the signed-in Windows user (not elevated). This can change system state, install software, or delete data. For multiple related commands, use run_powershell_batch to pay process startup cost once.', inputSchema: z.object({ command: z.string().min(1).max(12000), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ command, cwd = PROJECT_ROOT, timeoutMs = 30000 }, _extra, onOutput) => { try { return textResult(await runPowerShell(command, cwd, timeoutMs, {}, onOutput)); } catch (e) { return errorResult(e); } });
+systemTools.registerTool('run_powershell', { description: 'Run one PowerShell command as the signed-in Windows user (not elevated). This can change system state, install software, or delete data. For multiple related commands, use run_powershell_batch to pay process startup cost once.', inputSchema: z.object({ command: z.string().min(1).max(12000), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ command, cwd = PROJECT_ROOT, timeoutMs = 30000 }, _extra, onOutput) => { try { return textResult(await runPowerShell(command, cwd, timeoutMs, {}, onOutput)); } catch (e) { return errorResult(e); } });
 
-server.registerTool('run_powershell_batch', { description: 'Run up to 20 related PowerShell commands in one isolated PowerShell process. Commands share variables and working directory; this reduces repeated process startup overhead. Review every command because it can change system state.', inputSchema: z.object({ commands: z.array(z.string().min(1).max(12000)).min(1).max(20), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ commands, cwd = PROJECT_ROOT, timeoutMs = 30000 }, _extra, onOutput) => { try { const result = await runPowerShell(commands.join(String.fromCharCode(10)), cwd, timeoutMs, {}, onOutput); return textResult({ commandCount: commands.length, ...result }); } catch (e) { return errorResult(e); } });
+systemTools.registerTool('run_powershell_batch', { description: 'Run up to 20 related PowerShell commands in one isolated PowerShell process. Commands share variables and working directory; this reduces repeated process startup overhead. Review every command because it can change system state.', inputSchema: z.object({ commands: z.array(z.string().min(1).max(12000)).min(1).max(20), cwd: z.string().optional(), timeoutMs: z.number().int().min(1000).max(120000).optional() }), annotations: { destructiveHint: true, openWorldHint: true } }, async ({ commands, cwd = PROJECT_ROOT, timeoutMs = 30000 }, _extra, onOutput) => { try { const result = await runPowerShell(commands.join(String.fromCharCode(10)), cwd, timeoutMs, {}, onOutput); return textResult({ commandCount: commands.length, ...result }); } catch (e) { return errorResult(e); } });
 
-if (IS_LEGACY_INSTANCE) server.registerTool('desktop_screenshot', { description: 'Capture the full Windows virtual desktop as a PNG image.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const file = path.join(os.tmpdir(), `remote-bridge-${process.pid}-${Date.now()}.png`); try { await desktopAction('Screenshot', { outputPath: file }); const data = await fs.readFile(file); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { await fs.rm(file, { force: true }).catch(() => { }); } });
+const legacyDesktopTools = withToolMetadata(server, { group: 'Computer Control', sourceModule: 'index.mjs', defaultCapability: 'desktop' });
+if (IS_LEGACY_INSTANCE) legacyDesktopTools.registerTool('desktop_screenshot', { description: '[Deprecated: use computer_screenshot] Capture the full Windows virtual desktop as a PNG image.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => { const file = path.join(os.tmpdir(), `remote-bridge-${process.pid}-${Date.now()}.png`); try { await desktopAction('Screenshot', { outputPath: file }); const data = await fs.readFile(file); return { content: [{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }] }; } catch (e) { return errorResult(e); } finally { await fs.rm(file, { force: true }).catch(() => { }); } });
 
 if (DESKTOP_SERVICES_ENABLED) {
-server.registerTool('desktop_click', { description: 'Click a point on the Windows desktop. Coordinates are physical screen pixels.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), button: z.enum(['left', 'right', 'middle']).default('left') }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, button }) => { try { return textResult(await desktopAction('Click', { x, y, button })); } catch (e) { return errorResult(e); } });
+legacyDesktopTools.registerTool('desktop_click', { description: '[Deprecated: use computer_click] Click a point on the Windows desktop. Coordinates are physical screen pixels.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), button: z.enum(['left', 'right', 'middle']).default('left') }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, button }) => { try { return textResult(await desktopAction('Click', { x, y, button })); } catch (e) { return errorResult(e); } });
 
-server.registerTool('desktop_scroll', { description: 'Scroll the Windows desktop at a screen coordinate. Positive delta scrolls up; negative delta scrolls down.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), delta: z.number().int().min(-20).max(20) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, delta }) => { try { return textResult(await desktopAction('Scroll', { x, y, delta })); } catch (e) { return errorResult(e); } });
+legacyDesktopTools.registerTool('desktop_scroll', { description: '[Deprecated: use computer_scroll] Scroll the Windows desktop at a screen coordinate. Positive delta scrolls up; negative delta scrolls down.', inputSchema: z.object({ x: z.number().int(), y: z.number().int(), delta: z.number().int().min(-20).max(20) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ x, y, delta }) => { try { return textResult(await desktopAction('Scroll', { x, y, delta })); } catch (e) { return errorResult(e); } });
 
-server.registerTool('desktop_type_text', { description: 'Paste text into the currently focused Windows control using the clipboard. Replaces clipboard contents.', inputSchema: z.object({ text: z.string().max(10000) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ text }) => { try { return textResult(await desktopAction('TypeText', { text })); } catch (e) { return errorResult(e); } });
+legacyDesktopTools.registerTool('desktop_type_text', { description: '[Deprecated: use computer_type] Paste text into the currently focused Windows control using the clipboard. Replaces clipboard contents.', inputSchema: z.object({ text: z.string().max(10000) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ text }) => { try { return textResult(await desktopAction('TypeText', { text })); } catch (e) { return errorResult(e); } });
 
-server.registerTool('desktop_keypress', { description: 'Send a Windows SendKeys sequence to the focused application, e.g. {ENTER}, ^l, or %({TAB}).', inputSchema: z.object({ keys: z.string().min(1).max(100) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ keys }) => { try { return textResult(await desktopAction('KeyPress', { key: keys })); } catch (e) { return errorResult(e); } });
+legacyDesktopTools.registerTool('desktop_keypress', { description: '[Deprecated: use computer_keypress] Send a Windows SendKeys sequence to the focused application, e.g. {ENTER}, ^l, or %({TAB}).', inputSchema: z.object({ keys: z.string().min(1).max(100) }), annotations: { destructiveHint: true, openWorldHint: false } }, async ({ keys }) => { try { return textResult(await desktopAction('KeyPress', { key: keys })); } catch (e) { return errorResult(e); } });
 }
 
 let screenStream = null;
@@ -614,13 +632,13 @@ function ensureBloodWorker() {
   return bloodStarting;
 }
 if (DESKTOP_SERVICES_ENABLED) ensureBloodWorker();
-registerComputerTools({ server, z, desktopAction, fs, os, enabled: DESKTOP_SERVICES_ENABLED, screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi, bloodApi: ensureBloodWorker });
+registerComputerTools({ server: withToolMetadata(server, { group: 'Computer Control', sourceModule: 'computer-tools.mjs', defaultCapability: 'desktop' }), z, desktopAction, fs, os, enabled: DESKTOP_SERVICES_ENABLED, screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi, bloodApi: ensureBloodWorker });
 // Phase 5: configure audit log and register safety-gate MCP tools.
 configureAuditLog(path.join(DATA_ROOT, 'safety-audit.jsonl'));
 configureHarnessRegistry(path.join(DATA_ROOT, 'harness-registry.json'));
 // Load the persisted registry before the Bridge can accept MCP calls.
 const harnessRegistryLoad = await loadHarnessRegistry();
-if (!harnessRegistryLoad.ok) process.stderr.write('[remote] Harness registry could not be loaded; trusted Harness approvals remain unavailable.\\n');
+if (!harnessRegistryLoad.ok) process.stderr.write('[remote] Harness registry could not be loaded; trusted Harness approvals remain unavailable.\r\n');
 const rawHarnessCredentials = process.env.TUNNEL_DASHBOARD_HARNESS_CREDENTIALS;
 if (rawHarnessCredentials) {
   try {
@@ -635,10 +653,10 @@ if (rawHarnessCredentials) {
       throw new Error('Expected an array.');
     }
   } catch {
-    process.stderr.write('[remote] Invalid TUNNEL_DASHBOARD_HARNESS_CREDENTIALS.\\n');
+    process.stderr.write('[remote] Invalid TUNNEL_DASHBOARD_HARNESS_CREDENTIALS.\r\n');
   }
 }
-registerSafetyGateTools(server, { schema: z, dataRoot: DATA_ROOT });
+registerSafetyGateTools(withToolMetadata(server, { group: 'Unified Security Gate', sourceModule: 'safety-gate.mjs', capabilities: { safety_classify: 'read', safety_request_approval: 'write', safety_consume_approval: 'write', safety_pending_approvals: 'read', safety_list_harnesses: 'read', safety_harness_status: 'read' } }), { schema: z, dataRoot: DATA_ROOT });
 // Async background PowerShell jobs (reusable job manager).
 const powerShellJobManager = createPowerShellJobManager({
   dataRoot: DATA_ROOT,
@@ -651,7 +669,7 @@ const powerShellJobManager = createPowerShellJobManager({
   powerShellGuardError,
   instanceId: INSTANCE_ID,
 });
-registerPowerShellJobTools(server, z, powerShellJobManager);
+registerPowerShellJobTools(withToolMetadata(server, { group: 'System Operations', sourceModule: 'background-jobs.mjs', capabilities: { run_powershell_start: 'run', run_powershell_status: 'read', run_powershell_output: 'read', run_powershell_cancel: 'run' } }), z, powerShellJobManager);
 // Phase 2: install the safety-stop hook so task-queue checks shared-control ownership.
 setControlCheckHook(() => {
   if (controlApi.status().owner === 'USER') throw new Error('Action cancelled: user took control of the desktop.');
@@ -776,13 +794,14 @@ async function startHandoverServer() {
   return false;
 }
 
-await registerUpstreamTools(server);
-registerSkillsTools(server, { project: PROJECT_ROOT, bridge: path.dirname(fileURLToPath(import.meta.url)), dataRoot: DATA_ROOT, schema: z });
-registerTaskTools(server, { dataRoot: DATA_ROOT, schema: z, inputRequired, acceptedContent });
-registerCodeTools({ server, z, safePath, textResult, errorResult });
-registerLspTools({ server, z });
-registerMemoryTools({ server, z, project: MEMORY_PROJECT, backendRoot: BACKEND_ROOT });
-server.registerTool('work_trace', {
+await registerUpstreamTools(withToolMetadata(server, { group: 'Upstream', sourceModule: 'upstreams.mjs', defaultCapability: 'network', capabilities: { upstream_status: 'read' } }));
+registerSkillsTools(withToolMetadata(server, { group: 'Memory & Skills', sourceModule: 'skills.mjs', capabilities: { skills_list: 'read', skills_get: 'read', skills_search: 'read', skills_reload: 'run' } }), { project: PROJECT_ROOT, bridge: path.dirname(fileURLToPath(import.meta.url)), dataRoot: DATA_ROOT, schema: z });
+registerTaskTools(withToolMetadata(server, { group: 'Task Runtime', sourceModule: 'tasks.mjs', capabilities: { task_create: 'run', task_list: 'read', task_get: 'read', task_update: 'run', task_cancel: 'run', task_plan_create: 'run', task_step_update: 'run', task_safety_stop_all: 'run', request_user_input: 'read' } }), { dataRoot: DATA_ROOT, schema: z, inputRequired, acceptedContent });
+registerCodeTools({ server: withToolMetadata(server, { group: 'Development', sourceModule: 'code-tools.mjs', capabilities: { edit_block: 'write', replace_content: 'write', replace_in_files: 'write', search_for_pattern: 'read', find_file: 'read' } }), z, safePath, textResult, errorResult });
+registerLspTools({ server: withToolMetadata(server, { group: 'Development', sourceModule: 'lsp-tools.mjs', capabilities: { lsp_status: 'read', lsp_start: 'run', lsp_stop: 'run', lsp_document_symbols: 'read', lsp_references: 'read', lsp_rename: 'write', lsp_diagnostics: 'read', lsp_hover: 'read' } }), z });
+registerMemoryTools({ server: withToolMetadata(server, { group: 'Memory & Skills', sourceModule: 'memory-tools.mjs', capabilities: { memory_index: 'read', memory_search: 'read', memory_read: 'read', memory_create: 'write', memory_update: 'write', handoff_read: 'read', handoff_write: 'write', handoff_complete: 'write', project_overview: 'read', project_architecture: 'read' } }), z, project: MEMORY_PROJECT, backendRoot: BACKEND_ROOT });
+const taskRuntimeTools = withToolMetadata(server, { group: 'Task Runtime', sourceModule: 'index.mjs', capabilities: { work_trace: 'write' } });
+taskRuntimeTools.registerTool('work_trace', {
   description: 'Record an explicit, user-safe task trace. Start one task, update its concise progress summary, and end it. Records stated goals and summaries, never hidden model reasoning.',
   inputSchema: z.object({ action: z.enum(['start', 'update', 'end']), goal: z.string().max(1000).optional(), summary: z.string().max(2000).optional(), rationale: z.string().max(1500).optional() })
 }, async ({ action, goal, summary, rationale }) => {
@@ -802,6 +821,18 @@ server.registerTool('work_trace', {
   const ended = { action, traceId: activeTrace.traceId, goal: activeTrace.goal, summary: String(summary || activeTrace.summary || '').trim().slice(0, 2000), rationale: String(rationale || activeTrace.rationale || '').trim().slice(0, 1500), endedAt: new Date().toISOString(), recorded: true };
   return textResult(ended);
 });
+const toolRegistry = buildToolRegistry(toolDefinitions, toolMetadata, classifyRisk, name => {
+  process.stderr.write('[remote] Tool metadata missing or incomplete; using Unclassified fallback: ' + name + '\n');
+});
+const registryVerification = verifyToolRegistry(toolDefinitions, toolRegistry);
+const groupingHintsEnabled = registryVerification.ok;
+if (!registryVerification.ok) {
+  process.stderr.write('[remote] Tool Registry verification failed; disabling grouping metadata: ' + JSON.stringify(registryVerification) + '\n');
+  for (const [, config] of toolDefinitions) {
+    if (config?._meta && typeof config._meta === 'object') delete config._meta[TOOL_META_KEY];
+  }
+}
+
 let previousBridge = { status: 'not-checked' };
 if (process.env.TUNNEL_DASHBOARD_SKIP_HANDOVER === '1') {
   previousBridge = { status: 'skipped-for-test' };

@@ -24,6 +24,34 @@ try {
   await fs.mkdir(workspace, { recursive: true });
   await client.connect(transport);
   const tools = await client.listTools();
+  const metadataByName = new Map();
+  for (const tool of tools.tools) {
+    const metadata = tool._meta?.['com.td.tool'];
+    if (!metadata || !metadata.group || !metadata.sourceModule || !metadata.capability) {
+      throw new Error('Tool is missing MCP discovery metadata: ' + tool.name);
+    }
+    if (metadata.capability === 'unknown' || metadata.group === 'Unclassified') {
+      throw new Error('Registered tool has incomplete explicit metadata: ' + tool.name + ' ' + JSON.stringify(metadata));
+    }
+    metadataByName.set(tool.name, metadata);
+  }
+  const catalogPath = path.join(bridgeEnv.TUNNEL_DASHBOARD_DATA_DIR, 'bridge-tools.json');
+  let catalog;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try { catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8')); break; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; await new Promise(resolve => setTimeout(resolve, 50)); }
+  }
+  if (!catalog) throw new Error('Bridge tool catalog was not published.');
+  if (catalog.registry?.groupingHintsEnabled !== true || catalog.registry.registryCount !== tools.tools.length) {
+    throw new Error('Tool Registry does not match tools/list: ' + JSON.stringify(catalog.registry));
+  }
+  for (const item of catalog.tools) {
+    const metadata = metadataByName.get(item.name);
+    if (!metadata || item.group !== metadata.group || item.capability !== metadata.capability || item.sourceModule !== metadata.sourceModule) {
+      throw new Error('Dashboard catalog metadata differs from MCP tools/list for ' + item.name);
+    }
+  }
+  console.log('TOOL_METADATA', 'PASS', tools.tools.length, 'tools');
   console.log('TOOLS', tools.tools.map(t => t.name).join(', '));
   if (tools.tools.some(tool => tool.name.startsWith('browser_'))) throw new Error('Legacy Ghost Browser tools must not be registered.');
   const expectedComputerTools = ['computer_start','computer_stop','computer_status','computer_screenshot','computer_screen_info','computer_accessibility_tree','computer_get_windows','computer_focus','computer_click','computer_move','computer_scroll','computer_type','computer_keypress','computer_drag','computer_monitor','computer_stream_start','computer_stream_stop','computer_stream_status','computer_observe','computer_wait_change','computer_feedback_status','computer_control_status','computer_take_control','computer_return_control','computer_emergency_stop','computer_sequence','computer_latest_frame'];

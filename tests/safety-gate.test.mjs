@@ -26,6 +26,14 @@ const {
   registerSafetyGateTools,
   sanitizeGateParams,
   GATE_PARAM_KEYS,
+  registerHarness,
+  revokeHarness,
+  isHarnessEnabled,
+  verifyHarnessCredential,
+  issueHarnessEvidence,
+  consumeHarnessEvidence,
+  revokeAllEvidence,
+  listActiveEvidence,
 } = await import(GATE);
 
 // ── Risk classification ───────────────────────────────────────────────────
@@ -337,9 +345,11 @@ test('registerSafetyGateTools wires safety_request_approval -> safety_consume_ap
   const server = { registerTool: (name, _config, handler) => handlers.set(name, handler) };
   registerSafetyGateTools(server, { schema: z, dataRoot: '' });
 
-  for (const name of ['safety_classify', 'safety_request_approval', 'safety_consume_approval', 'safety_pending_approvals']) {
+  for (const name of ['safety_classify', 'safety_request_approval', 'safety_consume_approval', 'safety_pending_approvals', 'safety_list_harnesses', 'safety_harness_status']) {
     assert.ok(handlers.has(name), `missing tool ${name}`);
   }
+  assert.equal(handlers.has('safety_register_harness'), false, 'credential registration must not be LLM-callable');
+  assert.equal(handlers.has('safety_revoke_harness'), false, 'credential revocation must not be LLM-callable');
 
   // _riskOverride: LOW must not downgrade a CRITICAL command in safety_request_approval.
   const downgrade = await handlers.get('safety_request_approval')({
@@ -386,4 +396,177 @@ test('registerSafetyGateTools wires safety_request_approval -> safety_consume_ap
   assert.equal(consumed.status, APPROVAL_STATUS.CONSUMED);
   const replay = consumeApproval(reqData.tokenId, 'write_file', { path: 'demo.txt', content: 'ok', overwrite: true }, 'demo.txt', 'unit-test');
   assert.equal(replay.ok, false);
+});
+
+// ── Phase 3: Per-Harness credential registry ──────────────────────────────
+
+test('registerHarness stores credential hashed and enables by default', () => {
+  const rec = registerHarness('h1', 'secret-1');
+  assert.equal(rec.id, 'h1');
+  assert.equal(rec.enabled, true);
+  assert.equal(isHarnessEnabled('h1'), true);
+  assert.equal(verifyHarnessCredential('h1', 'secret-1'), true);
+  assert.equal(verifyHarnessCredential('h1', 'wrong'), false);
+});
+
+test('revokeHarness disables issuance', () => {
+  registerHarness('h2', 'secret-2');
+  assert.equal(revokeHarness('h2').revoked, true);
+  assert.equal(isHarnessEnabled('h2'), false);
+  assert.equal(verifyHarnessCredential('h2', 'secret-2'), false);
+  assert.equal(revokeHarness('nonexistent').revoked, false);
+});
+
+test('revokeHarness immediately invalidates all outstanding evidence', () => {
+  revokeAllEvidence();
+  registerHarness('h2-evidence', 'secret-2-evidence');
+  const issued = issueHarnessEvidence({ harnessId: 'h2-evidence', sessionId: 'session-2', action: 'write_file', params: { path: 'a.txt' } });
+  assert.equal(issued.ok, true);
+  const revoked = revokeHarness('h2-evidence');
+  assert.equal(revoked.revoked, true);
+  assert.equal(revoked.revokedEvidence, 1);
+  const consumed = consumeHarnessEvidence(issued.evidenceId, { sessionId: 'session-2', action: 'write_file', params: { path: 'a.txt' } });
+  assert.equal(consumed.ok, false);
+  assert.equal(consumed.reason, 'evidence_not_found');
+});
+
+test('unknown harness is not enabled', () => {
+  assert.equal(isHarnessEnabled('nope'), false);
+  assert.equal(verifyHarnessCredential('nope', 'x'), false);
+});
+
+// ── Phase 3: Harness evidence store ───────────────────────────────────────
+
+test('issueHarnessEvidence requires enabled harness', () => {
+  registerHarness('he1', 'c1');
+  const bad = issueHarnessEvidence({ harnessId: 'nope', action: 'write_file', params: { path: 'a.txt' }, riskLevel: 'HIGH' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'harness_not_enabled');
+});
+
+test('issue + consume harness evidence succeeds once', () => {
+  revokeAllApprovals();
+  revokeAllEvidence();
+  registerHarness('he2', 'c2');
+  const issued = issueHarnessEvidence({ harnessId: 'he2', sessionId: 'sess-1', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx', riskLevel: 'HIGH' });
+  assert.equal(issued.ok, true);
+  assert.ok(typeof issued.evidenceId === 'string');
+
+  const consumed = consumeHarnessEvidence(issued.evidenceId, { sessionId: 'sess-1', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(consumed.ok, true);
+  assert.equal(consumed.harnessId, 'he2');
+
+  // replay rejected
+  const replay = consumeHarnessEvidence(issued.evidenceId, { sessionId: 'sess-1', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(replay.ok, false);
+  assert.equal(replay.reason, 'evidence_not_found');
+});
+
+test('harness evidence rejects param change (context_changed)', () => {
+  revokeAllEvidence();
+  registerHarness('he3', 'c3');
+  const issued = issueHarnessEvidence({ harnessId: 'he3', sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx', riskLevel: 'HIGH' });
+  const bad = consumeHarnessEvidence(issued.evidenceId, { sessionId: 's', action: 'write_file', params: { path: 'evil.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'context_changed');
+  // token deleted
+  const again = consumeHarnessEvidence(issued.evidenceId, { sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(again.ok, false);
+});
+
+test('harness evidence rejects target change (context_changed)', () => {
+  revokeAllEvidence();
+  registerHarness('het', 'ct');
+  const issued = issueHarnessEvidence({ harnessId: 'het', sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx', riskLevel: 'HIGH' });
+  const bad = consumeHarnessEvidence(issued.evidenceId, { sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'evil.txt', context: 'ctx' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'context_changed');
+});
+
+test('harness evidence rejects session mismatch', () => {
+  revokeAllEvidence();
+  registerHarness('he4', 'c4');
+  const issued = issueHarnessEvidence({ harnessId: 'he4', sessionId: 'sess-A', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx', riskLevel: 'HIGH' });
+  const bad = consumeHarnessEvidence(issued.evidenceId, { sessionId: 'sess-B', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'session_mismatch');
+  const omitted = consumeHarnessEvidence(issued.evidenceId, { action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(omitted.ok, false);
+  assert.equal(omitted.reason, 'session_mismatch');
+  const valid = consumeHarnessEvidence(issued.evidenceId, { sessionId: 'sess-A', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(valid.ok, true);
+});
+
+test('harness evidence issuance requires a non-empty Bridge session id', () => {
+  revokeAllEvidence();
+  registerHarness('he-session-required', 'secret');
+  const issued = issueHarnessEvidence({ harnessId: 'he-session-required', action: 'write_file', params: { path: 'a.txt' } });
+  assert.equal(issued.ok, false);
+  assert.equal(issued.reason, 'session_required');
+});
+
+test('harness evidence rejects expired', async () => {
+  revokeAllEvidence();
+  registerHarness('he5', 'c5');
+  const issued = issueHarnessEvidence({ harnessId: 'he5', sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx', riskLevel: 'HIGH', ttlMs: 1 });
+  const origNow = Date.now;
+  Date.now = () => origNow() + 10 * 60 * 1000;
+  try {
+    const v = consumeHarnessEvidence(issued.evidenceId, { sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+    assert.equal(v.ok, false);
+    assert.equal(v.reason, 'evidence_expired');
+  } finally {
+    Date.now = origNow;
+  }
+});
+
+test('harness evidence rejects action mismatch', () => {
+  revokeAllEvidence();
+  registerHarness('he6', 'c6');
+  const issued = issueHarnessEvidence({ harnessId: 'he6', sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx', riskLevel: 'HIGH' });
+  const bad = consumeHarnessEvidence(issued.evidenceId, { sessionId: 's', action: 'run_powershell', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'action_mismatch');
+});
+
+test('harness evidence rejects risk downgrade', () => {
+  revokeAllEvidence();
+  registerHarness('hrd', 'crd');
+  const issued = issueHarnessEvidence({ harnessId: 'hrd', sessionId: 's', action: 'run_powershell', params: { command: 'echo hi' }, riskLevel: 'HIGH' });
+  const bad = consumeHarnessEvidence(issued.evidenceId, { sessionId: 's', action: 'run_powershell', params: { command: 'echo hi' }, actualRiskLevel: 'CRITICAL' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.reason, 'risk_downgraded');
+});
+
+test('credential isolation: wrong credential rejected', () => {
+  registerHarness('hci', 'correct');
+  assert.equal(verifyHarnessCredential('hci', 'correct'), true);
+  assert.equal(verifyHarnessCredential('hci', 'wrong'), false);
+  assert.equal(verifyHarnessCredential('missing', 'anything'), false);
+});
+
+test('concurrent reuse: second consume rejected', () => {
+  revokeAllEvidence();
+  registerHarness('hcc', 'cc');
+  const issued = issueHarnessEvidence({ harnessId: 'hcc', sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx', riskLevel: 'HIGH' });
+  const first = consumeHarnessEvidence(issued.evidenceId, { sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(first.ok, true);
+  const second = consumeHarnessEvidence(issued.evidenceId, { sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx' });
+  assert.equal(second.ok, false);
+  assert.equal(second.reason, 'evidence_not_found');
+});
+
+test('forged evidence id rejected', () => {
+  const v = consumeHarnessEvidence('00000000-0000-0000-0000-000000000000', { action: 'write_file', params: {}, target: null, context: null });
+  assert.equal(v.ok, false);
+  assert.equal(v.reason, 'evidence_not_found');
+});
+
+test('revokeAllEvidence clears store', () => {
+  revokeAllEvidence();
+  registerHarness('he7', 'c7');
+  issueHarnessEvidence({ harnessId: 'he7', sessionId: 's', action: 'write_file', params: { path: 'a.txt', overwrite: true }, target: 'a.txt', context: 'ctx', riskLevel: 'HIGH' });
+  const { revoked } = revokeAllEvidence();
+  assert.equal(revoked, 1);
+  assert.deepEqual(listActiveEvidence(), []);
 });

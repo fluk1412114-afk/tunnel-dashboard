@@ -82,7 +82,7 @@ description: ตรวจสอบและเลือก Source Code ของ
 แยก source of truth, generated summary, runtime state และ historical notes; อย่าให้ข้อมูลเก่ามีอำนาจเหนือ implementation ปัจจุบัน
 
 ### Integrations / Startup / Packaging
-ตรวจเฉพาะ integrations ที่ call chain ใช้จริง เช่น Google Drive, LSP/Serena, skills engine, MCP upstreams, browser/desktop และ task runtime. แยก TD source, external service/executable, config, credentials references และ runtime data. สำหรับ startup ให้ไล่ launcher → scripts → process lifecycle → build/package inputs/outputs จากไฟล์ที่มีจริง
+ตรวจเฉพาะ integrations ที่ call chain ใช้จริง เช่น LSP/Serena, skills engine, MCP upstreams, browser/desktop และ task runtime. แยก TD source, external service/executable, config, credentials references และ runtime data. สำหรับ startup ให้ไล่ launcher → scripts → process lifecycle → build/package inputs/outputs จากไฟล์ที่มีจริง
 
 ## 3. Documentation
 เลือกอ่านตาม scope:

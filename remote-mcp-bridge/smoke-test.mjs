@@ -29,21 +29,6 @@ try {
   const expectedComputerTools = ['computer_start','computer_stop','computer_status','computer_screenshot','computer_screen_info','computer_accessibility_tree','computer_get_windows','computer_focus','computer_click','computer_move','computer_scroll','computer_type','computer_keypress','computer_drag','computer_monitor','computer_stream_start','computer_stream_stop','computer_stream_status','computer_observe','computer_wait_change','computer_feedback_status','computer_control_status','computer_take_control','computer_return_control','computer_emergency_stop','computer_sequence','computer_latest_frame'];
   for (const name of expectedComputerTools) if (!tools.tools.some(tool => tool.name === name)) throw new Error('Missing Computer Use tool: ' + name);
   for (const name of ['desktop_click', 'desktop_scroll', 'desktop_type_text', 'desktop_keypress']) if (!tools.tools.some(tool => tool.name === name)) throw new Error('Desktop interaction should be enabled by default: ' + name);
-  const googleDriveExpected = ['google_drive_status', 'google_drive_connect', 'google_drive_disconnect', 'google_drive_account_info', 'google_drive_search', 'google_drive_list_files', 'google_drive_get_file', 'google_drive_list_folders', 'google_drive_download', 'google_drive_upload', 'google_drive_create_file', 'google_drive_create_folder', 'google_drive_move_file', 'google_drive_copy_file', 'google_drive_rename_file', 'google_drive_delete_file', 'google_drive_trash_file', 'google_drive_restore_file', 'google_drive_get_permissions', 'google_drive_share_file', 'google_drive_update_permission', 'google_drive_remove_permission', 'google_drive_export_file', 'google_drive_get_file_metadata', 'google_drive_get_storage_info'];
-  for (const name of googleDriveExpected) if (!tools.tools.some(tool => tool.name === name)) throw new Error('Missing Google Drive Phase 1 tool: ' + name);
-  const notConnected = JSON.parse((await client.callTool({ name: 'google_drive_status', arguments: {} })).content[0]?.text || '{}');
-  if ('status' in notConnected && notConnected.status !== 'disconnected') throw new Error('google_drive_status should report disconnected before auth.');
-  if ('accessToken' in notConnected || 'refreshToken' in notConnected) throw new Error('google_drive_status must not expose token values.');
-  const accountBlocked = await client.callTool({ name: 'google_drive_account_info', arguments: {} });
-  if (!accountBlocked.isError || !JSON.stringify(accountBlocked.content).includes('not connected')) throw new Error('google_drive_account_info should fail when not connected.');
-  const connectNeedsClient = await client.callTool({ name: 'google_drive_connect', arguments: { openBrowser: false } });
-  if (!connectNeedsClient.isError) throw new Error('google_drive_connect should fail without an OAuth Client.');;
-  if (!/not configured/i.test(connectNeedsClient.content?.[0]?.text || '')) throw new Error('google_drive_connect should require a saved OAuth Client.');
-  if ('connected' in connectNeedsClient && connectNeedsClient.connected !== false) throw new Error('google_drive_connect must not connect without an OAuth Client.');
-  if ('accessToken' in connectNeedsClient || 'refreshToken' in connectNeedsClient) throw new Error('google_drive_connect must not return token values.');;
-  const disconnected = JSON.parse((await client.callTool({ name: 'google_drive_disconnect', arguments: {} })).content[0]?.text || '{}');
-  if (disconnected.connected !== false) throw new Error('google_drive_disconnect should report disconnected.');
-
   const inactiveStatus = await client.callTool({ name: 'computer_status', arguments: {} });
   if (inactiveStatus.isError || JSON.parse(inactiveStatus.content[0]?.text || '{}').active !== false) throw new Error('Computer session should start inactive.');
   const blockedShot = await client.callTool({ name: 'computer_screenshot', arguments: {} });

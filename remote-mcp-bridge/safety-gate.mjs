@@ -15,7 +15,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 
 export const RISK = /** @type {const} */ ({
   LOW: 'LOW',
@@ -90,7 +90,7 @@ const RISK_ORDER = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
 const DESTRUCTIVE_PATTERN = /\b(?:remove-item|rm\s+-rf|del\s+\/f|rd\s+\/s|format-volume|format\s+c:|drop\s+table|drop\s+database|uninstall-package|uninstall-windowsfeature|cipher\s+\/w|clear-recyclebin|reset-computermachinepassword|set-executionpolicy\s+unrestricted|set-executionpolicy\s+bypass)\b/i;
 
 /** Internal gate-only parameter keys stripped before handlers and fingerprints. */
-export const GATE_PARAM_KEYS = ['__approvalToken', '_riskOverride', '__approvalTarget', '__approvalContext'];
+export const GATE_PARAM_KEYS = ['__approvalToken', '_riskOverride', '__approvalTarget', '__approvalContext', '__harnessApprovalId'];
 
 /** Return a shallow copy of params without gate-only keys. */
 export function sanitizeGateParams(params = {}) {
@@ -299,6 +299,224 @@ export function listPendingApprovals() {
   return listActiveApprovals().filter(entry => entry.status === APPROVAL_STATUS.PENDING);
 }
 
+// ── Per-Harness credential registry ────────────────────────────────────────
+
+let _harnessRegistryFile = null;
+let _harnessPersistError = null;
+/** @type {Map<string, { id: string, credentialHash: string, enabled: boolean, createdAt: number, revokedAt: number|null }>} */
+const harnessRegistry = new Map();
+
+/** Configure the registry file path. Call once at startup (optional). */
+export function configureHarnessRegistry(filePath) {
+  _harnessRegistryFile = filePath || null;
+  _harnessPersistError = null;
+}
+
+function hashCredential(credential) {
+  return createHash('sha256').update(String(credential ?? ''), 'utf8').digest('hex');
+}
+
+export async function persistHarnessRegistry() {
+  if (!_harnessRegistryFile) return { ok: true, skipped: true };
+  try {
+    const fs = await import('node:fs/promises');
+    const path = await import('node:path');
+    await fs.mkdir(path.dirname(_harnessRegistryFile), { recursive: true });
+    const data = [...harnessRegistry.values()];
+    await fs.writeFile(_harnessRegistryFile, JSON.stringify(data, null, 2), 'utf8');
+    _harnessPersistError = null;
+    return { ok: true };
+  } catch (e) {
+    _harnessPersistError = String(e?.message || e);
+    process.stderr.write('[harness-registry] persist failed: ' + _harnessPersistError + '\n');
+    return { ok: false, error: _harnessPersistError };
+  }
+}
+
+export async function loadHarnessRegistry() {
+  if (!_harnessRegistryFile) return { ok: true, count: 0 };
+  try {
+    const fs = await import('node:fs/promises');
+    const raw = await fs.readFile(_harnessRegistryFile, 'utf8');
+    const data = JSON.parse(raw);
+    if (!Array.isArray(data)) return { ok: false, count: 0, error: 'invalid_format' };
+    harnessRegistry.clear();
+    let count = 0;
+    for (const entry of data) {
+      if (entry && typeof entry.id === 'string' && typeof entry.credentialHash === 'string') {
+        harnessRegistry.set(entry.id, entry);
+        count++;
+      }
+    }
+    return { ok: true, count };
+  } catch (e) {
+    if (e?.code !== 'ENOENT') process.stderr.write('[harness-registry] load failed: ' + String(e?.message || e) + '\n');
+    return { ok: e?.code === 'ENOENT', count: 0, error: e?.code === 'ENOENT' ? null : String(e?.message || e) };
+  }
+}
+
+export function getHarnessRegistryStatus() {
+  return {
+    registryFile: _harnessRegistryFile,
+    count: harnessRegistry.size,
+    lastPersistError: _harnessPersistError,
+  };
+}
+
+/** Register or update a Harness. Returns the stored record (credential is hashed). */
+export function registerHarness(id, credential, { enabled = true } = {}) {
+  if (typeof id !== 'string' || !id.trim()) throw new Error('Harness id is required.');
+  if (typeof credential !== 'string' || !credential) throw new Error('Harness credential is required.');
+  const now = Date.now();
+  const existing = harnessRegistry.get(id);
+  const record = {
+    id,
+    credentialHash: hashCredential(credential),
+    enabled: Boolean(enabled),
+    createdAt: existing?.createdAt ?? now,
+    revokedAt: null,
+  };
+  harnessRegistry.set(id, record);
+  void persistHarnessRegistry().then(r => { if (!r.ok) _harnessPersistError = r.error || _harnessPersistError; }).catch(e => { _harnessPersistError = String(e?.message || e); });
+  return { id: record.id, enabled: record.enabled, createdAt: record.createdAt };
+}
+
+/** Revoke a Harness so it can no longer issue evidence. */
+export function revokeHarness(id) {
+  const entry = harnessRegistry.get(id);
+  if (!entry) return { revoked: false, reason: 'not_found' };
+  entry.enabled = false;
+  entry.revokedAt = Date.now();
+  harnessRegistry.set(id, entry);
+  let revokedEvidence = 0;
+  for (const [evidenceId, evidence] of evidenceStore) {
+    if (evidence.harnessId === id) {
+      evidenceStore.delete(evidenceId);
+      revokedEvidence++;
+    }
+  }
+  void persistHarnessRegistry().then(r => { if (!r.ok) _harnessPersistError = r.error || _harnessPersistError; }).catch(e => { _harnessPersistError = String(e?.message || e); });
+  return { revoked: true, revokedEvidence };
+}
+
+/** Return true only if the Harness exists and is enabled. */
+export function isHarnessEnabled(id) {
+  const entry = harnessRegistry.get(id);
+  return Boolean(entry && entry.enabled);
+}
+
+/** Verify a supplied credential against the stored hash (constant-time). */
+export function verifyHarnessCredential(id, credential) {
+  const entry = harnessRegistry.get(id);
+  if (!entry || !entry.enabled) return false;
+  const supplied = Buffer.from(hashCredential(credential), 'utf8');
+  const expected = Buffer.from(entry.credentialHash, 'utf8');
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+
+/** List registered Harnesses (no credentials). */
+export function listHarnesses() {
+  return [...harnessRegistry.values()].map(({ id, enabled, createdAt, revokedAt }) => ({ id, enabled, createdAt, revokedAt }));
+}
+
+// ── Harness approval evidence store ────────────────────────────────────────
+
+/** @type {Map<string, { id: string, harnessId: string, sessionId: string|null, action: string, fingerprint: string, riskLevel: string, expiresAt: number, consumed: boolean }>} */
+const evidenceStore = new Map();
+
+function purgeExpiredEvidence(now = Date.now()) {
+  for (const [id, entry] of evidenceStore) {
+    if (now > entry.expiresAt) evidenceStore.delete(id);
+  }
+}
+
+/**
+ * Issue a single-use approval evidence for a trusted Harness.
+ * The caller must have verified the Harness credential before calling this.
+ */
+export function issueHarnessEvidence({ harnessId, sessionId = null, action, params = {}, target = null, context = null, riskLevel = RISK.HIGH, ttlMs = APPROVAL_TTL_MS } = {}) {
+  if (!isHarnessEnabled(harnessId)) return { ok: false, reason: 'harness_not_enabled' };
+  if (typeof sessionId !== 'string' || !sessionId.trim()) return { ok: false, reason: 'session_required' };
+  const cleanParams = sanitizeGateParams(params);
+  const id = randomUUID();
+  const fingerprint = fingerprintAction(action, cleanParams, target, context);
+  const now = Date.now();
+  const expiresAt = now + Math.max(1000, Number(ttlMs) || APPROVAL_TTL_MS);
+  evidenceStore.set(id, {
+    id,
+    harnessId,
+    sessionId: sessionId ?? null,
+    action,
+    fingerprint,
+    riskLevel,
+    expiresAt,
+    consumed: false,
+  });
+  return { ok: true, evidenceId: id, expiresAt, harnessId, sessionId: sessionId ?? null };
+}
+
+/**
+ * Verify and consume a Harness evidence. Single-use: deleted on success.
+ * Returns { ok, reason?, harnessId?, ... }.
+ */
+export function consumeHarnessEvidence(evidenceId, { sessionId = null, action, params = {}, target = null, context = null, actualRiskLevel = null } = {}) {
+  if (typeof evidenceId !== 'string' || !evidenceId) return { ok: false, reason: 'evidence_missing' };
+  const entry = evidenceStore.get(evidenceId);
+  if (!entry) return { ok: false, reason: 'evidence_not_found' };
+  if (Date.now() > entry.expiresAt) {
+    evidenceStore.delete(evidenceId);
+    return { ok: false, reason: 'evidence_expired' };
+  }
+  if (entry.consumed) {
+    evidenceStore.delete(evidenceId);
+    return { ok: false, reason: 'evidence_replayed' };
+  }
+  if (!isHarnessEnabled(entry.harnessId)) {
+    evidenceStore.delete(evidenceId);
+    return { ok: false, reason: 'harness_revoked' };
+  }
+  if (entry.action !== action) return { ok: false, reason: 'action_mismatch' };
+  if (actualRiskLevel && RISK_ORDER[actualRiskLevel] > RISK_ORDER[entry.riskLevel]) {
+    evidenceStore.delete(evidenceId);
+    return { ok: false, reason: 'risk_downgraded' };
+  }
+  // Evidence is bound to a live Bridge-issued MCP session. Missing session ids
+  // must fail closed just like mismatched ids.
+  if (!entry.sessionId || !sessionId || entry.sessionId !== sessionId) {
+    return { ok: false, reason: 'session_mismatch' };
+  }
+  const fp = fingerprintAction(action, sanitizeGateParams(params), target, context);
+  if (fp !== entry.fingerprint) {
+    evidenceStore.delete(evidenceId);
+    return { ok: false, reason: 'context_changed' };
+  }
+  entry.consumed = true;
+  evidenceStore.delete(evidenceId);
+  return { ok: true, evidenceId, harnessId: entry.harnessId, sessionId: entry.sessionId, riskLevel: entry.riskLevel };
+}
+
+export function revokeAllEvidence() {
+  const count = evidenceStore.size;
+  evidenceStore.clear();
+  return { revoked: count };
+}
+
+export function listActiveEvidence() {
+  purgeExpiredEvidence();
+  const active = [];
+  for (const entry of evidenceStore.values()) {
+    if (!entry.consumed) active.push({
+      evidenceId: entry.id,
+      harnessId: entry.harnessId,
+      sessionId: entry.sessionId,
+      action: entry.action,
+      riskLevel: entry.riskLevel,
+      expiresAt: entry.expiresAt,
+    });
+  }
+  return active;
+}
+
 // ── Audit log ──────────────────────────────────────────────────────────────
 
 let _auditLogFile = null;
@@ -433,5 +651,23 @@ export function registerSafetyGateTools(server, { schema: z, dataRoot }) {
       pending: active.filter(entry => entry.status === APPROVAL_STATUS.PENDING),
       approved: active.filter(entry => entry.status === APPROVAL_STATUS.APPROVED),
     });
+  });
+
+  // Harness credentials are provisioned out-of-band through protected local configuration.
+  // Never expose credential registration or revocation as LLM-callable MCP tools.
+  server.registerTool('safety_list_harnesses', {
+    title: 'List Registered Harnesses',
+    description: 'List registered Harness ids and enabled state (credentials are never returned).',
+    inputSchema: z.object({}),
+  }, async () => {
+    return output({ harnesses: listHarnesses() });
+  });
+
+  server.registerTool('safety_harness_status', {
+    title: 'Harness Registry Status',
+    description: 'Show registry file, count, and last persistence error.',
+    inputSchema: z.object({}),
+  }, async () => {
+    return output(getHarnessRegistryStatus());
   });
 }

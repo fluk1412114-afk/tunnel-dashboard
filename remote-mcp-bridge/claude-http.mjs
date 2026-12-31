@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
+import { issueHarnessEvidence, verifyHarnessCredential, auditLog } from './safety-gate.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -150,6 +151,58 @@ export async function startClaudeHttpGateway({ toolDefinitions, dataRoot, getScr
         }
         return;
       }
+      // Phase 3: Trusted Harness approval evidence issuance (feature-gated).
+      if (url.pathname === '/approval/issue' && request.method === 'POST') {
+        if (!isAuthorized(request, token)) {
+          response.writeHead(401, { 'www-authenticate': 'Bearer', 'cache-control': 'no-store' });
+          response.end('Unauthorized');
+          return;
+        }
+        if (process.env.TUNNEL_DASHBOARD_TRUSTED_HARNESS !== '1') {
+          response.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify({ error: 'trusted_harness_disabled' }));
+          return;
+        }
+        const mcpSessionId = request.headers['mcp-session-id'];
+        if (typeof mcpSessionId !== 'string' || !sessions.has(mcpSessionId)) {
+          response.writeHead(409, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify({ error: 'active_mcp_session_required' }));
+          return;
+        }
+        let body;
+        try { body = JSON.parse((await readRequestBody(request)).toString('utf8') || '{}'); }
+        catch { response.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' }); response.end(JSON.stringify({ error: 'invalid_json' })); return; }
+        const harnessId = String(body?.harnessId || '').trim();
+        const credential = String(body?.credential || '');
+        if (!harnessId || !credential || !verifyHarnessCredential(harnessId, credential)) {
+          void auditLog('gate_block', { tool: null, riskLevel: 'HIGH', reason: 'invalid_harness_credential', approvalSource: 'harness', harnessId });
+          response.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify({ error: 'invalid_harness_credential' }));
+          return;
+        }
+        const action = String(body?.action || '').trim();
+        if (!action) {
+          response.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify({ error: 'action_required' }));
+          return;
+        }
+        const params = body?.params && typeof body.params === 'object' ? body.params : {};
+        const target = body?.target ?? null;
+        const context = body?.context ?? null;
+        const riskLevel = ['HIGH', 'CRITICAL'].includes(body?.riskLevel) ? body.riskLevel : 'HIGH';
+        const result = issueHarnessEvidence({ harnessId, sessionId: mcpSessionId, action, params, target, context, riskLevel });
+        if (!result.ok) {
+          void auditLog('gate_block', { tool: action, riskLevel, reason: result.reason, approvalSource: 'harness', harnessId, harnessSessionId: mcpSessionId });
+          response.writeHead(403, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify(result));
+          return;
+        }
+        void auditLog('approval_issued', { action, riskLevel, approvalSource: 'harness:' + harnessId, harnessId, harnessSessionId: result.sessionId, evidenceId: result.evidenceId, target });
+        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify(result));
+        return;
+      }
+
       if (url.pathname !== '/mcp') {
         response.writeHead(404);
         response.end('Not found');

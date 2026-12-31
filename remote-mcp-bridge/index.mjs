@@ -18,10 +18,9 @@ import { registerComputerTools } from './computer-tools.mjs';
 import { startBloodControlWorker } from './blood-control-ipc.mjs';
 import { dispatchSendKeys } from './sendkeys-to-virtual-keys.mjs';
 import { shouldYieldControlToUser, isDesktopActionAllowed, isObservationAction } from './shared-control-policy.mjs';
-import { configureAuditLog, registerSafetyGateTools, classifyRisk, requiresApproval, consumeApproval, auditLog, revokeAllApprovals, sanitizeGateParams } from './safety-gate.mjs';
+import { configureAuditLog, configureHarnessRegistry, loadHarnessRegistry, registerHarness, registerSafetyGateTools, classifyRisk, requiresApproval, consumeApproval, consumeHarnessEvidence, auditLog, revokeAllApprovals, sanitizeGateParams } from './safety-gate.mjs';
 import { setControlCheckHook, activateSafetyStop, resetSafetyStop } from './tasks.mjs';
 import { startScreenStream } from './screen-stream.mjs';
-import { registerGoogleDriveTools } from './google-drive-tools.mjs';
 import { registerCodeTools } from './code-tools.mjs';
 import { registerLspTools } from './lsp-tools.mjs';
 import { registerMemoryTools } from './memory-tools.mjs';
@@ -101,17 +100,41 @@ server.registerTool = (name, config, handler) => {
   const cleanInput = sanitizeGateParams(rawInput);
   const riskLevel = classifyRisk(name, cleanInput);
   if (requiresApproval(riskLevel)) {
-    const token = typeof rawInput.__approvalToken === 'string' ? rawInput.__approvalToken : '';
-    const verdict = token ? consumeApproval(token, name, cleanInput, rawInput.__approvalTarget ?? null, rawInput.__approvalContext ?? null) : { ok: false, reason: 'token_missing' };
+    const trustedHarnessEnabled = process.env.TUNNEL_DASHBOARD_TRUSTED_HARNESS === '1';
+    const harnessEvidenceId = typeof rawInput.__harnessApprovalId === 'string' ? rawInput.__harnessApprovalId : '';
+    let verdict;
+    let approvalSource = 'td_user';
+    if (harnessEvidenceId) {
+      // Trusted Harness path. Invalid evidence is rejected outright (no fallback).
+      if (!trustedHarnessEnabled) {
+        verdict = { ok: false, reason: 'trusted_harness_disabled' };
+      } else {
+        const r = consumeHarnessEvidence(harnessEvidenceId, {
+          // Bind evidence to the MCP session supplied by the transport context,
+          // never to a session id echoed in untrusted tool arguments.
+          sessionId: typeof args?.[1]?.sessionId === 'string' ? args[1].sessionId : null,
+          action: name,
+          params: cleanInput,
+          target: rawInput.__approvalTarget ?? null,
+          context: rawInput.__approvalContext ?? null,
+          actualRiskLevel: riskLevel,
+        });
+        verdict = r;
+        if (r.ok) approvalSource = 'harness:' + r.harnessId;
+      }
+    } else {
+      const token = typeof rawInput.__approvalToken === 'string' ? rawInput.__approvalToken : '';
+      verdict = token ? consumeApproval(token, name, cleanInput, rawInput.__approvalTarget ?? null, rawInput.__approvalContext ?? null) : { ok: false, reason: 'token_missing' };
+    }
     if (!verdict.ok) {
-      void auditLog(verdict.reason === 'token_expired' ? 'approval_expired' : 'gate_block', { tool: name, riskLevel, reason: verdict.reason });
+      void auditLog(verdict.reason === 'token_expired' || verdict.reason === 'evidence_expired' ? 'approval_expired' : 'gate_block', { tool: name, riskLevel, reason: verdict.reason, approvalSource: harnessEvidenceId ? 'harness' : 'td_user' });
       const message = verdict.reason === 'token_not_approved'
         ? `Tool "${name}" is classified ${riskLevel}. Approval token is still pending; confirm it with safety_consume_approval before calling the tool.`
-        : `Tool "${name}" is classified ${riskLevel}. Request approval with safety_request_approval, confirm with safety_consume_approval, and pass the returned tokenId as __approvalToken.`;
+        : `Tool "${name}" is classified ${riskLevel}. ${harnessEvidenceId ? 'Harness evidence rejected: ' + verdict.reason + '.' : 'Request approval with safety_request_approval, confirm with safety_consume_approval, and pass the returned tokenId as __approvalToken.'}`;
       return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'approval_required', tool: name, riskLevel, reason: verdict.reason, message }) }] };
     }
-    void auditLog('approval_consumed', { tool: name, riskLevel, tokenId: token });
-    void auditLog('gate_pass', { tool: name, riskLevel });
+    void auditLog('approval_consumed', { tool: name, riskLevel, approvalSource, ...(harnessEvidenceId ? { evidenceId: harnessEvidenceId, harnessSessionId: typeof args?.[1]?.sessionId === 'string' ? args[1].sessionId : null } : { tokenId: rawInput.__approvalToken }) });
+    void auditLog('gate_pass', { tool: name, riskLevel, approvalSource });
   }
   // Strip gate-only keys before forwarding to the tool handler.
   args = [cleanInput, ...args.slice(1)];
@@ -174,6 +197,7 @@ server.registerTool = (name, config, handler) => {
   const registeredConfig = config?.inputSchema?.extend
     ? { ...config, inputSchema: config.inputSchema.extend({
         __approvalToken: z.string().optional(),
+        __harnessApprovalId: z.string().optional(),
         _riskOverride: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']).optional(),
         __approvalTarget: z.string().max(1000).optional(),
         __approvalContext: z.string().max(2000).optional()
@@ -592,6 +616,27 @@ if (DESKTOP_SERVICES_ENABLED) ensureBloodWorker();
 registerComputerTools({ server, z, desktopAction, fs, os, enabled: DESKTOP_SERVICES_ENABLED, screenStream: screenStreamApi, captureJpeg: captureFeedbackFrame, control: controlApi, bloodApi: ensureBloodWorker });
 // Phase 5: configure audit log and register safety-gate MCP tools.
 configureAuditLog(path.join(DATA_ROOT, 'safety-audit.jsonl'));
+configureHarnessRegistry(path.join(DATA_ROOT, 'harness-registry.json'));
+// Load the persisted registry before the Bridge can accept MCP calls.
+const harnessRegistryLoad = await loadHarnessRegistry();
+if (!harnessRegistryLoad.ok) process.stderr.write('[remote] Harness registry could not be loaded; trusted Harness approvals remain unavailable.\\n');
+const rawHarnessCredentials = process.env.TUNNEL_DASHBOARD_HARNESS_CREDENTIALS;
+if (rawHarnessCredentials) {
+  try {
+    const list = JSON.parse(rawHarnessCredentials);
+    if (Array.isArray(list)) {
+      for (const item of list) {
+        if (item && typeof item.id === 'string' && typeof item.credential === 'string') {
+          registerHarness(item.id, item.credential, { enabled: item.enabled !== false });
+        }
+      }
+    } else {
+      throw new Error('Expected an array.');
+    }
+  } catch {
+    process.stderr.write('[remote] Invalid TUNNEL_DASHBOARD_HARNESS_CREDENTIALS.\\n');
+  }
+}
 registerSafetyGateTools(server, { schema: z, dataRoot: DATA_ROOT });
 // Phase 2: install the safety-stop hook so task-queue checks shared-control ownership.
 setControlCheckHook(() => {
@@ -608,7 +653,6 @@ const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 let shutdownPromise = null;
 let claudeHttpShutdown = async () => {};
 let screenStreamShutdown = async () => {};
-let googleDriveShutdown = () => {};
 
 async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
   if (shutdownPromise) return shutdownPromise;
@@ -632,8 +676,6 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
     catch (error) { process.stderr.write('[remote] Claude HTTP shutdown warning: ' + error.message + '\\n'); }
     try { await screenStreamShutdown(); }
     catch (error) { process.stderr.write('[remote] Screen stream shutdown warning: ' + error.message + '\\n'); }
-    try { googleDriveShutdown(); }
-    catch (error) { process.stderr.write('[remote] Google Drive shutdown warning: ' + error.message + '\\n'); }
     try { await closeUpstreams(); }
     catch (error) { process.stderr.write('[remote] Upstream shutdown warning: ' + error.message + '\n'); }
     try { await server.close(); }
@@ -725,8 +767,6 @@ registerTaskTools(server, { dataRoot: DATA_ROOT, schema: z, inputRequired, accep
 registerCodeTools({ server, z, safePath, textResult, errorResult });
 registerLspTools({ server, z });
 registerMemoryTools({ server, z, project: MEMORY_PROJECT, backendRoot: BACKEND_ROOT });
-const googleDrive = registerGoogleDriveTools(server, { schema: z });
-googleDriveShutdown = () => googleDrive.shutdown();
 server.registerTool('work_trace', {
   description: 'Record an explicit, user-safe task trace. Start one task, update its concise progress summary, and end it. Records stated goals and summaries, never hidden model reasoning.',
   inputSchema: z.object({ action: z.enum(['start', 'update', 'end']), goal: z.string().max(1000).optional(), summary: z.string().max(2000).optional(), rationale: z.string().max(1500).optional() })

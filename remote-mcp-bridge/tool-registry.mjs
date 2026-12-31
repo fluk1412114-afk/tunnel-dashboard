@@ -11,6 +11,7 @@ export const CORE_GROUPS = Object.freeze([
 
 export const REGISTRY_GROUPS = Object.freeze([...CORE_GROUPS, 'Upstream', 'Unclassified']);
 export const CAPABILITIES = Object.freeze(['read', 'write', 'run', 'delete', 'network', 'desktop', 'unknown']);
+export const PRIVILEGE_LEVELS = Object.freeze(['user', 'administrator']);
 
 function isCompleteMetadata(value) {
   return Boolean(
@@ -19,6 +20,7 @@ function isCompleteMetadata(value) {
     typeof value.sourceModule === 'string' &&
     value.sourceModule.trim() &&
     CAPABILITIES.includes(value.capability) &&
+    PRIVILEGE_LEVELS.includes(value.privilege ?? 'user') &&
     value.group !== 'Unclassified'
   );
 }
@@ -28,7 +30,7 @@ function isCompleteMetadata(value) {
  * the MCP SDK registerTool signature or each individual handler.
  * Metadata is carried in the MCP-supported Tool._meta extension field.
  */
-export function withToolMetadata(server, { group, sourceModule, capabilities = {}, defaultCapability = 'unknown' }) {
+export function withToolMetadata(server, { group, sourceModule, capabilities = {}, defaultCapability = 'unknown', privileges = {}, defaultPrivilege = 'user' }) {
   if (!REGISTRY_GROUPS.includes(group) || group === 'Unclassified') {
     throw new TypeError(`Invalid registration group: ${group}`);
   }
@@ -44,6 +46,7 @@ export function withToolMetadata(server, { group, sourceModule, capabilities = {
         group,
         sourceModule,
         capability: CAPABILITIES.includes(capabilities[name]) ? capabilities[name] : (CAPABILITIES.includes(defaultCapability) ? defaultCapability : 'unknown'),
+        privilege: PRIVILEGE_LEVELS.includes(privileges[name]) ? privileges[name] : (PRIVILEGE_LEVELS.includes(defaultPrivilege) ? defaultPrivilege : 'user'),
       };
       return server.registerTool(name, {
         ...config,
@@ -74,6 +77,7 @@ export function buildToolRegistry(toolDefinitions, toolMetadata, classifyRisk, o
       deprecated: name.startsWith('desktop_'),
       upstream: metadata.group === 'Upstream',
       sourceModule: metadata.sourceModule,
+      privilege: PRIVILEGE_LEVELS.includes(metadata.privilege) ? metadata.privilege : 'user',
     });
   }
   return registry;

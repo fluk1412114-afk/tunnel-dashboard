@@ -82,12 +82,79 @@ const ACTION_RISK_MAP = {
   ChangePermissions: RISK.CRITICAL,
   ChangeSecuritySystem: RISK.CRITICAL,
   DestroyData: RISK.CRITICAL,
+  // Capability-based additions (P1): explicit classification for all Bridge tools
+  system_info: RISK.LOW,
+  admin_service_security_descriptor: RISK.MEDIUM,
+  list_directory: RISK.LOW,
+  read_file: RISK.LOW,
+  write_file: RISK.MEDIUM,
+  create_directory: RISK.LOW,
+  run_powershell: RISK.MEDIUM,
+  run_powershell_batch: RISK.MEDIUM,
+  run_powershell_start: RISK.MEDIUM,
+  run_powershell_status: RISK.LOW,
+  run_powershell_output: RISK.LOW,
+  run_powershell_cancel: RISK.MEDIUM,
+  desktop_screenshot: RISK.LOW,
+  desktop_click: RISK.MEDIUM,
+  desktop_scroll: RISK.LOW,
+  desktop_type_text: RISK.MEDIUM,
+  desktop_keypress: RISK.MEDIUM,
+  edit_block: RISK.MEDIUM,
+  replace_content: RISK.MEDIUM,
+  replace_in_files: RISK.MEDIUM,
+  search_for_pattern: RISK.LOW,
+  find_file: RISK.LOW,
+  lsp_status: RISK.LOW,
+  lsp_start: RISK.LOW,
+  lsp_stop: RISK.LOW,
+  lsp_document_symbols: RISK.LOW,
+  lsp_references: RISK.LOW,
+  lsp_rename: RISK.MEDIUM,
+  lsp_diagnostics: RISK.LOW,
+  lsp_hover: RISK.LOW,
+  task_create: RISK.MEDIUM,
+  task_list: RISK.LOW,
+  task_get: RISK.LOW,
+  task_update: RISK.MEDIUM,
+  task_cancel: RISK.MEDIUM,
+  task_plan_create: RISK.MEDIUM,
+  task_step_update: RISK.MEDIUM,
+  task_safety_stop_all: RISK.HIGH,
+  request_user_input: RISK.LOW,
+  skills_list: RISK.LOW,
+  skills_get: RISK.LOW,
+  skills_search: RISK.LOW,
+  skills_reload: RISK.MEDIUM,
+  memory_index: RISK.LOW,
+  memory_read: RISK.LOW,
+  memory_search: RISK.LOW,
+  memory_create: RISK.MEDIUM,
+  memory_update: RISK.MEDIUM,
+  handoff: RISK.MEDIUM,
+  handoff_read: RISK.LOW,
+  handoff_write: RISK.MEDIUM,
+  handoff_complete: RISK.MEDIUM,
+  project: RISK.LOW,
+  project_overview: RISK.LOW,
+  project_architecture: RISK.LOW,
+  safety_classify: RISK.LOW,
+  safety_request_approval: RISK.LOW,
+  safety_consume_approval: RISK.LOW,
+  safety_pending_approvals: RISK.LOW,
+  safety_list_harnesses: RISK.LOW,
+  safety_harness_status: RISK.LOW,
+  work_trace: RISK.LOW,
+  upstream_status: RISK.LOW,
+  computer_emergency_stop: RISK.HIGH,
+  computer_take_control: RISK.MEDIUM,
+  computer_return_control: RISK.MEDIUM,
 };
 
 const RISK_ORDER = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
 
 /** Destructive PowerShell/text patterns that make a command CRITICAL. */
-const DESTRUCTIVE_PATTERN = /\b(?:remove-item|rm\s+-rf|del\s+\/f|rd\s+\/s|format-volume|format\s+c:|drop\s+table|drop\s+database|uninstall-package|uninstall-windowsfeature|cipher\s+\/w|clear-recyclebin|reset-computermachinepassword|set-executionpolicy\s+unrestricted|set-executionpolicy\s+bypass)\b/i;
+const DESTRUCTIVE_PATTERN = /\b(?:remove-item|rm\s+-rf|del\s+\/f|rd\s+\/s|format-volume|format\s+c:|drop\s+table|drop\s+database|uninstall-package|uninstall-windowsfeature|cipher\s+\/w|clear-recyclebin|reset-computermachinepassword|set-executionpolicy\s+unrestricted|set-executionpolicy\s+bypass|git\s+reset\s+--hard|git\s+clean\s+-[a-z]*f|git\s+push\s+--force|clear-content|set-content\s+.*-force|stop-process\s+-force|taskkill\s+\/f)\b/i;
 
 /** Internal gate-only parameter keys stripped before handlers and fingerprints. */
 export const GATE_PARAM_KEYS = ['__approvalToken', '_riskOverride', '__approvalTarget', '__approvalContext', '__harnessApprovalId'];
@@ -128,6 +195,21 @@ function collectCommandText(params = {}) {
 }
 
 /**
+ * Capability-based fallback risk for actions not explicitly listed in ACTION_RISK_MAP.
+ * Infers a base level from the action name's verb/capability keywords.
+ * Unknown actions still default to MEDIUM (safest unknown assumption).
+ * @param {string} action
+ * @returns {'LOW'|'MEDIUM'|'HIGH'|'CRITICAL'}
+ */
+function capabilityRisk(action) {
+  const name = String(action ?? '').toLowerCase();
+  if (/delete|destroy|format|wipe|purge|drop|uninstall|reset\s*--hard/.test(name)) return RISK.CRITICAL;
+  if (/remove|kill|terminate|cancel_all|stop_all|emergency/.test(name)) return RISK.HIGH;
+  if (/read|list|get|status|search|find|observe|screenshot|info|hover|symbols|references|diagnostics/.test(name)) return RISK.LOW;
+  return RISK.MEDIUM;
+}
+
+/**
  * Classify the risk level of an action.
  * Unknown actions default to MEDIUM (safest unknown assumption).
  * Params are inspected so that sequences, destructive command text and
@@ -142,7 +224,7 @@ export function classifyRisk(action, params = {}) {
   if (params._riskOverride && RISK[params._riskOverride]) {
     return RISK[params._riskOverride];
   }
-  const base = ACTION_RISK_MAP[action] ?? RISK.MEDIUM;
+  const base = ACTION_RISK_MAP[action] ?? capabilityRisk(action);
   let level = base;
   // Sequences inherit the worst risk of their inner desktop actions.
   if (action === 'computer_sequence' || Array.isArray(params.steps) || Array.isArray(params.actions) || Array.isArray(params.sequence)) {

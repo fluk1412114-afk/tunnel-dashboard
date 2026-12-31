@@ -26,6 +26,7 @@ import { registerLspTools } from './lsp-tools.mjs';
 import { registerMemoryTools } from './memory-tools.mjs';
 import { createPowerShellJobManager, registerPowerShellJobTools } from './background-jobs.mjs';
 import { TOOL_META_KEY, withToolMetadata, buildToolRegistry, verifyToolRegistry } from './tool-registry.mjs';
+import { getServiceSecurityDescriptor, closePrivilegedHelperSession } from './privileged-helper-client.mjs';
 
 const USER = os.userInfo().username;
 const PROFILE = process.env.USERPROFILE || os.homedir();
@@ -213,10 +214,11 @@ server.registerTool = (name, config, handler) => {
   const metadataComplete = suppliedMetadata &&
     ['Computer Control', 'Development', 'System Operations', 'Memory & Skills', 'Task Runtime', 'Unified Security Gate', 'Upstream'].includes(suppliedMetadata.group) &&
     typeof suppliedMetadata.sourceModule === 'string' && suppliedMetadata.sourceModule.trim() &&
-    ['read', 'write', 'run', 'delete', 'network', 'desktop'].includes(suppliedMetadata.capability);
+    ['read', 'write', 'run', 'delete', 'network', 'desktop'].includes(suppliedMetadata.capability) &&
+    ['user', 'administrator'].includes(suppliedMetadata.privilege ?? 'user');
   const publishedMetadata = metadataComplete
-    ? suppliedMetadata
-    : { group: 'Unclassified', sourceModule: 'unknown', capability: 'unknown' };
+    ? { ...suppliedMetadata, privilege: suppliedMetadata.privilege === 'administrator' ? 'administrator' : 'user' }
+    : { group: 'Unclassified', sourceModule: 'unknown', capability: 'unknown', privilege: 'user' };
   registeredConfig = { ...registeredConfig, _meta: { ...(registeredConfig?._meta || {}), [TOOL_META_KEY]: publishedMetadata } };
   const registered = registerTool(name, registeredConfig, wrappedHandler);
   toolDefinitions.push([name, registeredConfig, wrappedHandler]);
@@ -557,6 +559,23 @@ async function captureFeedbackFrame(options) {
 }
 
 const systemTools = withToolMetadata(server, { group: 'System Operations', sourceModule: 'index.mjs', capabilities: { system_info: 'read', list_directory: 'read', read_file: 'read', write_file: 'write', create_directory: 'write', run_powershell: 'run', run_powershell_batch: 'run' } });
+const privilegedTools = withToolMetadata(server, { group: 'System Operations', sourceModule: 'privileged-helper-client.mjs', capabilities: { admin_service_security_descriptor: 'read' }, privileges: { admin_service_security_descriptor: 'administrator' } });
+privilegedTools.registerTool('admin_service_security_descriptor', {
+  title: 'Read Protected Windows Service Security Descriptor',
+  description: 'Read the security descriptor of one allowlisted protected Windows service through the isolated elevated helper. UAC elevation is required; this operation is read-only.',
+  inputSchema: z.object({ serviceName: z.enum(['WinDefend', 'MpsSvc', 'EventLog', 'Schedule', 'WdNisSvc']) }),
+  annotations: { readOnlyHint: true, openWorldHint: false },
+}, async ({ serviceName }) => {
+  void auditLog('privileged_helper_request', { tool: 'admin_service_security_descriptor', operation: 'get_service_security_descriptor', serviceName });
+  try {
+    const result = await getServiceSecurityDescriptor(serviceName);
+    void auditLog('privileged_helper_result', { tool: 'admin_service_security_descriptor', operation: 'get_service_security_descriptor', serviceName, ok: true });
+    return textResult(result);
+  } catch (error) {
+    void auditLog('privileged_helper_result', { tool: 'admin_service_security_descriptor', operation: 'get_service_security_descriptor', serviceName, ok: false, error: String(error?.message || error).slice(0, 200) });
+    return errorResult(new Error('privileged_helper_failed: ' + String(error?.message || error)));
+  }
+});
 systemTools.registerTool('system_info', { description: 'Read basic Windows system, user, Node.js and memory information.', inputSchema: z.object({}), annotations: { readOnlyHint: true, openWorldHint: false } }, async () => textResult({ platform: os.platform(), release: os.release(), hostname: os.hostname(), user: USER, node: process.version, cwd: process.cwd(), totalMemory: os.totalmem(), freeMemory: os.freemem() }));
 
 systemTools.registerTool('list_directory', { description: 'List files and folders at any path accessible to the signed-in Windows user.', inputSchema: z.object({ path: z.string() }), annotations: { readOnlyHint: true, openWorldHint: false } }, async ({ path: p }) => { try { const target = await safePath(p, true); const entries = await fs.readdir(target, { withFileTypes: true }); return textResult(await Promise.all(entries.map(async e => { const full = path.join(target, e.name); let size = null; try { if (e.isFile()) size = (await fs.stat(full)).size; } catch { } return { name: e.name, type: e.isDirectory() ? 'directory' : 'file', size }; }))); } catch (e) { return errorResult(e); } });
@@ -700,15 +719,16 @@ async function shutdownBridge(reason, socket = null, rejectIfBusy = false) {
     }
     process.stderr.write('[remote] Bridge shutdown: ' + reason + '; remaining tool calls=' + activeToolCalls + '\n');
     try { await telemetryQueue; } catch { }
-    try { await powerShellJobManager.shutdown(); } catch (error) { process.stderr.write('[remote] PowerShell jobs shutdown warning: ' + error.message + '\\n'); }
+    try { await powerShellJobManager.shutdown(); } catch (error) { process.stderr.write('[remote] PowerShell jobs shutdown warning: ' + error.message + '\r\n'); }
+    try { closePrivilegedHelperSession(); } catch (error) { process.stderr.write('[remote] Privileged helper shutdown warning: ' + error.message + '\\n'); }
     try { await stopDesktopWorker(); }
-    catch (error) { process.stderr.write('[remote] Desktop worker shutdown warning: ' + error.message + '\\n'); }
+    catch (error) { process.stderr.write('[remote] Desktop worker shutdown warning: ' + error.message + '\r\n'); }
     try { await bloodApi?.worker?.close(); }
-    catch (error) { process.stderr.write('[remote] Blood worker shutdown warning: ' + error.message + '\\n'); }
+    catch (error) { process.stderr.write('[remote] Blood worker shutdown warning: ' + error.message + '\r\n'); }
     try { await claudeHttpShutdown(); }
-    catch (error) { process.stderr.write('[remote] Claude HTTP shutdown warning: ' + error.message + '\\n'); }
+    catch (error) { process.stderr.write('[remote] Claude HTTP shutdown warning: ' + error.message + '\r\n'); }
     try { await screenStreamShutdown(); }
-    catch (error) { process.stderr.write('[remote] Screen stream shutdown warning: ' + error.message + '\\n'); }
+    catch (error) { process.stderr.write('[remote] Screen stream shutdown warning: ' + error.message + '\r\n'); }
     try { await closeUpstreams(); }
     catch (error) { process.stderr.write('[remote] Upstream shutdown warning: ' + error.message + '\n'); }
     try { await server.close(); }
@@ -846,15 +866,15 @@ if (process.env.TUNNEL_DASHBOARD_SKIP_HANDOVER === '1') {
     await delay(500);
   }
   if (['timeout', 'ended-before-release', 'already-draining'].includes(previousBridge.status)) {
-    process.stderr.write('[remote] Previous Bridge did not release handover (' + previousBridge.status + '); starting the new Bridge anyway.' + "\\n");
+    process.stderr.write('[remote] Previous Bridge did not release handover (' + previousBridge.status + '); starting the new Bridge anyway.' + "\r\n");
   } else if (previousBridge.status === 'busy') {
     throw new Error('Previous MCP Bridge is still active; refusing to start a second Edge listener. Retry after it becomes idle.');
   }
 }
 if (previousBridge.status === 'released') {
-  process.stderr.write('[remote] Previous Bridge ' + previousBridge.pid + ' drained and released.\\n');
+  process.stderr.write('[remote] Previous Bridge ' + previousBridge.pid + ' drained and released.\r\n');
 } else if (!['not-running', 'skipped-for-test'].includes(previousBridge.status)) {
-  process.stderr.write('[remote] Previous Bridge handover: ' + JSON.stringify(previousBridge) + '\\n');
+  process.stderr.write('[remote] Previous Bridge handover: ' + JSON.stringify(previousBridge) + '\r\n');
 }
 if (process.env.TUNNEL_DASHBOARD_SKIP_HANDOVER !== '1') await startHandoverServer();
 const onMcpInputClosed = () => { void shutdownBridge('MCP stdin closed'); };
@@ -874,13 +894,13 @@ if (DESKTOP_SERVICES_ENABLED && process.env.TUNNEL_DASHBOARD_SCREEN_STREAM !== '
     screenStreamShutdown = screenStream.shutdown;
   } catch (error) {
     screenStream = null;
-    process.stderr.write('[remote] Screen stream server unavailable: ' + String(error?.message || error) + '\\n');
+    process.stderr.write('[remote] Screen stream server unavailable: ' + String(error?.message || error) + '\r\n');
   }
 }
 // Publish the live tool catalog so the Dashboard Tool Center reflects this Bridge, including proxied upstreams.
 const toolCatalogFile = path.join(DATA_ROOT, 'bridge-tools.json');
 try {
-  const catalog = { pid: process.pid, startupId: process.env.TUNNEL_DASHBOARD_STARTUP_ID || '', updatedAt: new Date().toISOString(), tools: toolDefinitions.map(([name, config]) => ({ name, title: String(config?.title || '') })), upstreams: getUpstreamStatuses() };
+  const catalog = { pid: process.pid, startupId: process.env.TUNNEL_DASHBOARD_STARTUP_ID || '', updatedAt: new Date().toISOString(), registry: { ...registryVerification, groupingHintsEnabled }, tools: toolDefinitions.map(([name, config]) => { const entry = toolRegistry.find(item => item.name === name); return { name, title: String(config?.title || ''), ...(groupingHintsEnabled && entry ? { group: entry.group, capability: entry.capability, privilege: entry.privilege, sourceModule: entry.sourceModule, riskLevel: entry.riskLevel, deprecated: entry.deprecated, upstream: entry.upstream } : {}) }; }), upstreams: getUpstreamStatuses() };
   const temporary = toolCatalogFile + '.tmp-' + process.pid;
   await fs.writeFile(temporary, JSON.stringify(catalog), 'utf8');
   await fs.rename(temporary, toolCatalogFile);
@@ -901,5 +921,5 @@ if (startupStatusFile && startupId) {
   const temporary = startupStatusFile + '.tmp-' + process.pid;
   await fs.writeFile(temporary, JSON.stringify(status), 'utf8');
   await fs.rename(temporary, startupStatusFile);
-  process.stderr.write('[remote] Dashboard readiness marker written: ' + (ready ? toolsCount + ' tools ready' : 'Serena not ready') + '.\\n');
+  process.stderr.write('[remote] Dashboard readiness marker written: ' + (ready ? toolsCount + ' tools ready' : 'Serena not ready') + '.\r\n');
 }

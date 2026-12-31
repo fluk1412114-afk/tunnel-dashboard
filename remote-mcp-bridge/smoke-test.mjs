@@ -86,15 +86,18 @@ try {
   if (returned.owner !== 'AI') throw new Error('computer_return_control failed: ' + JSON.stringify(returned));
   const afterReturn = await client.callTool({ name: 'computer_screen_info', arguments: {} });
   if (afterReturn.isError) throw new Error('computer_screen_info should work after control returns: ' + JSON.stringify(afterReturn.content));
-  const emergency = JSON.parse((await client.callTool({ name: 'computer_emergency_stop', arguments: {} })).content[0]?.text || '{}');
-  if (!emergency.stopped || emergency.owner !== 'USER' || emergency.sessionActive !== false) throw new Error('computer_emergency_stop failed: ' + JSON.stringify(emergency));
-  const blockedStart = await client.callTool({ name: 'computer_start', arguments: {} });
-  if (!blockedStart.isError) throw new Error('computer_start should be blocked while USER owns control.');
-  const returnedAfterStop = JSON.parse((await client.callTool({ name: 'computer_return_control', arguments: {} })).content[0]?.text || '{}');
-  if (returnedAfterStop.owner !== 'NONE') throw new Error('computer_return_control without session should set owner NONE: ' + JSON.stringify(returnedAfterStop));
-  const restart = await client.callTool({ name: 'computer_start', arguments: {} });
-  if (restart.isError || JSON.parse(restart.content[0]?.text || '{}').active !== true) throw new Error('computer_start after returning control failed.');
+  const emergencyResult = await client.callTool({ name: 'computer_emergency_stop', arguments: {} });
+  const emergency = JSON.parse(emergencyResult.content[0]?.text || '{}');
+  if (!emergencyResult.isError || emergency.error !== 'approval_required' || emergency.riskLevel !== 'HIGH') {
+    throw new Error('computer_emergency_stop must remain blocked without explicit approval: ' + JSON.stringify(emergency));
+  }
+  const afterEmergencyStatus = JSON.parse((await client.callTool({ name: 'computer_status', arguments: {} })).content[0]?.text || '{}');
+  const afterEmergencyControl = JSON.parse((await client.callTool({ name: 'computer_control_status', arguments: {} })).content[0]?.text || '{}');
+  if (!afterEmergencyStatus.active || afterEmergencyControl.owner !== 'AI') {
+    throw new Error('Blocked emergency stop changed desktop state: ' + JSON.stringify({ afterEmergencyStatus, afterEmergencyControl }));
+  }
   console.log('CONTROL_OWNER', 'PASS');
+  console.log('EMERGENCY_STOP_APPROVAL_GATE', 'PASS');
   const computerShot = await client.callTool({ name: 'computer_screenshot', arguments: {} });
   if (computerShot.isError || !computerShot.content.some(item => item.type === 'image' && item.mimeType === 'image/png')) throw new Error('computer_screenshot failed.');
   const computerMonitor = await client.callTool({ name: 'computer_monitor', arguments: { frames: 2, intervalMs: 66 } });

@@ -40,6 +40,7 @@ test('metadata adapter preserves MCP SDK three-argument registerTool contract an
     group: 'Development',
     sourceModule: 'code-tools.mjs',
     capability: 'write',
+    privilege: 'user',
   });
   assert.equal(config._meta[TOOL_META_KEY], undefined, 'adapter must not mutate caller config');
 });
@@ -53,6 +54,23 @@ test('metadata adapter uses explicit default capability for dynamic upstream too
   });
   adapter.registerTool('serena__search', {}, async () => ({ content: [] }));
   assert.equal(server.calls[0][1]._meta[TOOL_META_KEY].capability, 'network');
+  assert.equal(server.calls[0][1]._meta[TOOL_META_KEY].privilege, 'user');
+});
+
+test('privilege metadata is explicit, validated, and defaults to user', () => {
+  const server = fakeServer();
+  const adapter = withToolMetadata(server, {
+    group: 'System Operations',
+    sourceModule: 'privileged-helper-client.mjs',
+    capabilities: { admin_service_security_descriptor: 'read' },
+    privileges: { admin_service_security_descriptor: 'administrator', forged_admin: 'root' },
+  });
+  adapter.registerTool('admin_service_security_descriptor', {}, async () => {});
+  adapter.registerTool('ordinary_tool', {}, async () => {});
+  assert.equal(server.calls[0][1]._meta[TOOL_META_KEY].privilege, 'administrator');
+  assert.equal(server.calls[1][1]._meta[TOOL_META_KEY].privilege, 'user');
+  const registry = buildToolRegistry(server.calls.map(([name, config]) => [name, config, async () => {}]), new Map(), () => 'MEDIUM');
+  assert.deepEqual(registry.map(item => item.privilege), ['administrator', 'user']);
 });
 
 test('registry includes metadata, base risk and deprecation/upstream flags', () => {
@@ -62,12 +80,12 @@ test('registry includes metadata, base risk and deprecation/upstream flags', () 
     ['desktop_click', { _meta: { [TOOL_META_KEY]: { group: 'Computer Control', sourceModule: 'index.mjs', capability: 'desktop' } } }, async () => {}],
   ];
   const registry = buildToolRegistry(definitions, new Map(), name => name === 'desktop_click' ? 'MEDIUM' : 'LOW');
-  assert.deepEqual(registry.map(({ name, group, capability, deprecated, upstream, riskLevel }) => ({
-    name, group, capability, deprecated, upstream, riskLevel,
+  assert.deepEqual(registry.map(({ name, group, capability, privilege, deprecated, upstream, riskLevel }) => ({
+    name, group, capability, privilege, deprecated, upstream, riskLevel,
   })), [
-    { name: 'edit_block', group: 'Development', capability: 'write', deprecated: false, upstream: false, riskLevel: 'LOW' },
-    { name: 'serena__find', group: 'Upstream', capability: 'network', deprecated: false, upstream: true, riskLevel: 'LOW' },
-    { name: 'desktop_click', group: 'Computer Control', capability: 'desktop', deprecated: true, upstream: false, riskLevel: 'MEDIUM' },
+    { name: 'edit_block', group: 'Development', capability: 'write', privilege: 'user', deprecated: false, upstream: false, riskLevel: 'LOW' },
+    { name: 'serena__find', group: 'Upstream', capability: 'network', privilege: 'user', deprecated: false, upstream: true, riskLevel: 'LOW' },
+    { name: 'desktop_click', group: 'Computer Control', capability: 'desktop', privilege: 'user', deprecated: true, upstream: false, riskLevel: 'MEDIUM' },
   ]);
 });
 
@@ -82,6 +100,7 @@ test('missing or incomplete metadata falls back to Unclassified and unknown with
     deprecated: false,
     upstream: false,
     sourceModule: 'unknown',
+    privilege: 'user',
   });
   assert.deepEqual(warnings, ['unmapped_tool']);
 });
@@ -130,6 +149,7 @@ test('MCP tools/list exposes grouping metadata through the standard _meta field'
       group: 'System Operations',
       sourceModule: 'index.mjs',
       capability: 'read',
+      privilege: 'user',
     });
   } finally {
     await client.close().catch(() => {});

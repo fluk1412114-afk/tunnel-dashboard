@@ -64,13 +64,14 @@ try {
         (Join-Path $ProjectRoot '.agents'),
         (Join-Path $ProjectRoot '.portable-build'),
         (Join-Path $ProjectRoot 'dist'),
+        # Installer outputs must never be nested inside the portable application package.
+        (Join-Path $ProjectRoot 'releases'),
         # Build backups and the separate source clone are not part of the shipped app.
         (Join-Path $ProjectRoot '_archive'),
         (Join-Path $ProjectRoot 'Tunnel Dashboard (TD) BLOOD'),
         (Join-Path $ProjectRoot 'node_modules'),
-        (Join-Path $ProjectRoot 'remote-mcp-bridge/privileged-helper/bin'),
-        (Join-Path $ProjectRoot 'remote-mcp-bridge/privileged-helper/obj'),
-        (Join-Path $ProjectRoot 'remote-mcp-bridge/privileged-helper/publish'),
+        # The helper is packaged once at the backend root; exclude its duplicate Bridge source/build tree.
+        (Join-Path $ProjectRoot 'remote-mcp-bridge/privileged-helper'),
         (Join-Path $ProjectRoot 'apps/desktop/node_modules'),
         (Join-Path $ProjectRoot 'apps/desktop/dist'),
         (Join-Path $ProjectRoot 'apps/desktop/src-tauri/target'),
@@ -112,6 +113,22 @@ try {
     $stagedBloodHash = (Get-FileHash -LiteralPath $stagedBloodExe -Algorithm SHA256).Hash
     if ($stagedBloodHash -ne $ExpectedBloodControlSha256) {
         throw "Blood control executable hash mismatch: expected $ExpectedBloodControlSha256, got $stagedBloodHash"
+    }
+
+    # Copy privileged helper and manifest for installer/portable builds
+    $privHelperSrc = Join-Path $ProjectRoot 'remote-mcp-bridge/privileged-helper/publish/PrivilegedHelper.exe'
+    $privManifestSrc = Join-Path $ProjectRoot 'remote-mcp-bridge/privileged-helper/privileged-helper-manifest.json'
+    if (-not (Test-Path -LiteralPath $privHelperSrc) -or -not (Test-Path -LiteralPath $privManifestSrc)) {
+        throw 'Published privileged helper or its manifest is missing; build the helper before packaging.'
+    }
+    $privHelperDst = Join-Path $PackageDir 'privileged-helper.exe'
+    $privManifestDst = Join-Path $PackageDir 'privileged-helper-manifest.json'
+    Copy-Item -LiteralPath $privHelperSrc -Destination $privHelperDst -Force
+    Copy-Item -LiteralPath $privManifestSrc -Destination $privManifestDst -Force
+    $manifest = Get-Content -LiteralPath $privManifestDst -Raw | ConvertFrom-Json
+    $actualHash = (Get-FileHash -LiteralPath $privHelperDst -Algorithm SHA256).Hash
+    if ($manifest.sha256 -ne $actualHash) {
+        throw "Privileged helper hash mismatch: expected $($manifest.sha256), got $actualHash"
     }
 
     foreach ($generatedPath in @(
@@ -253,9 +270,15 @@ try {
             'remote-mcp-bridge/node_modules/jpeg-js/package.json',
             'remote-mcp-bridge/node_modules/typescript-language-server/package.json',
             'experiments/blood-native-capture/live-service/td-native-live.exe',
-            'experiments/blood-computer-control/td-blood-control-v2.exe'
+            'experiments/blood-computer-control/td-blood-control-v2.exe',
+            'privileged-helper.exe',
+            'privileged-helper-manifest.json'
         )) {
             if ($required -notin $names) { throw "Required package file is missing: $required" }
+        }
+        $duplicateHelperEntries = @($zip.Entries | Where-Object { ($_.FullName -replace '\\','/') -match '^remote-mcp-bridge/privileged-helper/' })
+        if ($duplicateHelperEntries.Count -gt 0) {
+            throw ('ZIP contains duplicate Bridge helper project/build files: ' + ($duplicateHelperEntries.FullName -join ', '))
         }
         foreach ($entry in $zip.Entries) {
             if ($entry.Length -gt 0) {

@@ -2,7 +2,9 @@ import { randomUUID, createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import net from 'node:net';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const ALLOWED_SERVICES = new Set(['WinDefend', 'MpsSvc', 'EventLog', 'Schedule', 'WdNisSvc']);
 const REQUEST_TIMEOUT_MS = 15000;
@@ -54,11 +56,37 @@ async function connectPipe(name) {
   }
   throw new Error('privileged_helper_pipe_unavailable');
 }
+function getBackendRoot() {
+  return path.resolve(process.env.TUNNEL_DASHBOARD_BACKEND_ROOT || path.dirname(fileURLToPath(import.meta.url)), '..');
+}
+function isInstalledBuild() {
+  // Installed and portable builds ship runtime/node.exe next to the backend.
+  try { return fsSync.existsSync(path.join(getBackendRoot(), 'runtime', 'node.exe')); }
+  catch { return false; }
+}
+const EXPECTED_PRIVILEGED_HELPER_SHA256 = '22ab0aa916b4b9ba640f45ed54aef071c5afb138d2bca45101321e32a47cfa4f';
+function resolveHelperConfig() {
+  if (isInstalledBuild()) {
+    // Installed/portable build: resolve from installer-owned resource path only.
+    // Environment overrides are ignored in this mode.
+    // The SHA-256 is pinned in code as a trusted anchor.
+    const helperPath = path.join(getBackendRoot(), 'privileged-helper', 'PrivilegedHelper.exe');
+    return { mode: 'installed', helperPath, expectedSha256: EXPECTED_PRIVILEGED_HELPER_SHA256 };
+  }
+  if (process.env.TD_PRIVILEGED_HELPER_DEV_MODE === '1') {
+    // Development build: explicit dev mode; path and hash from env or default repo output.
+    const helperPath = process.env.TD_PRIVILEGED_HELPER_PATH ||
+      path.join(getBackendRoot(), 'remote-mcp-bridge', 'privileged-helper', 'publish', 'PrivilegedHelper.exe');
+    const expectedSha256 = process.env.TD_PRIVILEGED_HELPER_SHA256 || '';
+    return { mode: 'dev', helperPath, expectedSha256 };
+  }
+  throw new Error('privileged_helper_not_packaged');
+}
 async function startSession() {
   if (process.platform !== 'win32') throw new Error('privileged_helper_windows_only');
-  if (process.env.TD_PRIVILEGED_HELPER_DEV_MODE !== '1') throw new Error('privileged_helper_not_packaged');
-  const helperPath = process.env.TD_PRIVILEGED_HELPER_PATH || '';
-  await verifyHelper(helperPath, process.env.TD_PRIVILEGED_HELPER_SHA256 || '');
+  const config = resolveHelperConfig();
+  const helperPath = config.helperPath;
+  await verifyHelper(helperPath, config.expectedSha256);
   const pipeName = 'TDPrivileged-' + randomUUID();
   await launchElevatedHelper(helperPath, pipeName);
   const socket = await connectPipe(pipeName);
@@ -110,6 +138,8 @@ export async function getServiceSecurityDescriptor(serviceName) {
   if (!response.ok) throw new Error(response.error || 'privileged_helper_operation_failed');
   return { serviceName: response.serviceName, sddl: response.sddl };
 }
+export function resolvePrivilegedHelperConfig() { return resolveHelperConfig(); }
+export function isPrivilegedHelperInstalledBuild() { return isInstalledBuild(); }
 export function closePrivilegedHelperSession() {
   if (session?.socket && !session.socket.destroyed) session.socket.end();
   session = null;

@@ -1,7 +1,7 @@
 # Approval Trust Contract
 
 Status: Experimental implementation; disabled by default.
-Release target: TD v0.5.8.
+Release target: TD v0.5.9.
 Scope: `remote-mcp-bridge/` approval and Trusted Harness evidence path.
 
 ## Security boundary

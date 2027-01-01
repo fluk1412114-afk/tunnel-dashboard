@@ -45,6 +45,10 @@ if (-not $vsInstall -or -not (Test-Path $windowsSdk)) {
 $rootVersion = (Get-Content (Join-Path $ProjectRoot 'package.json') -Raw | ConvertFrom-Json).version
 $desktopVersion = (Get-Content (Join-Path $DesktopRoot 'package.json') -Raw | ConvertFrom-Json).version
 $tauriVersion = (Get-Content (Join-Path $TauriRoot 'tauri.conf.json') -Raw | ConvertFrom-Json).version
+$tauriConfig = Get-Content (Join-Path $TauriRoot 'tauri.conf.json') -Raw | ConvertFrom-Json
+if ($tauriConfig.bundle.windows.nsis.installMode -ne 'perMachine') {
+    throw 'NSIS installer must use perMachine mode so the privileged helper is installed under Program Files.'
+}
 $cargoText = Get-Content (Join-Path $TauriRoot 'Cargo.toml') -Raw
 $cargoMatch = [regex]::Match($cargoText, '(?m)^version\s*=\s*"([^"]+)"')
 $versions = @($rootVersion,$desktopVersion,$tauriVersion,$cargoMatch.Groups[1].Value) | Select-Object -Unique
@@ -141,6 +145,11 @@ Copy-Item -LiteralPath (Join-Path $portableStage 'experiments\blood-native-captu
 $bloodResource = Join-Path $tempResource 'experiments\blood-computer-control'
 New-Item -ItemType Directory -Force -Path $bloodResource | Out-Null
 Copy-Item -Path (Join-Path $portableStage 'experiments\blood-computer-control\*') -Destination $bloodResource -Recurse -Force
+# Copy privileged helper and manifest to installed resource path
+$privHelperResource = Join-Path $tempResource 'privileged-helper'
+New-Item -ItemType Directory -Force -Path $privHelperResource | Out-Null
+Copy-Item -LiteralPath (Join-Path $portableStage 'privileged-helper.exe') -Destination (Join-Path $privHelperResource 'PrivilegedHelper.exe') -Force
+Copy-Item -LiteralPath (Join-Path $portableStage 'privileged-helper-manifest.json') -Destination (Join-Path $privHelperResource 'privileged-helper-manifest.json') -Force
 $runtimeResource = Join-Path $tempResource 'runtime'
 $bridgeResource = Join-Path $tempResource 'remote-mcp-bridge'
 New-Item -ItemType Directory -Force -Path $runtimeResource,$bridgeResource | Out-Null
@@ -199,6 +208,18 @@ try {
     if ($iconExit -ne 0) { throw "Desktop icon generation failed with exit code $iconExit." }
     if ($frontendExit -ne 0) { throw "Desktop frontend build failed with exit code $frontendExit." }
     if ($tauriExit -ne 0) { throw "Tauri installer build failed with exit code $tauriExit." }
+$wixSource = Get-ChildItem -LiteralPath (Join-Path $TauriRoot 'target/release/wix') -Filter 'main.wxs' -Recurse -File |
+    Select-Object -First 1
+if (-not $wixSource) { throw 'Generated WiX source was not found; cannot verify MSI installation scope.' }
+$wixText = Get-Content -LiteralPath $wixSource.FullName -Raw
+$wixFragment = Get-Content -LiteralPath (Join-Path $TauriRoot 'wix/per-machine-security.wxs') -Raw
+if (-not $wixText.Contains('InstallScope') -or -not $wixText.Contains('perMachine') -or
+    -not $wixText.Contains('PlatformProgramFilesFolder') -or
+    $wixText -notmatch 'PerMachineSecurityComponent' -or
+    $wixFragment -notmatch 'SecurePrivilegedHelperAcl' -or
+    $wixFragment -notmatch 'icacls.exe') {
+    throw 'MSI must be per-machine and installed under Program Files.'
+}
 } finally {
     Pop-Location
 }

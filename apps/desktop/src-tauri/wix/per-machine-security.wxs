@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="PerMachineSecurityComponent" Guid="{6BE18F68-6466-4B8D-9594-D091C71F2254}">
+        <CreateFolder />
+      </Component>
+    </DirectoryRef>
+    <!-- Keep a legacy per-user HKCU install path from redirecting a per-machine MSI into AppData. -->
+    <SetProperty Id="INSTALLDIR"
+                 Value="[ProgramFiles64Folder]Tunnel Dashboard"
+                 After="AppSearch"
+                 Sequence="both">INSTALLDIR ~&gt;&lt; "AppData\Local"</SetProperty>
+
+    <!-- Protect the helper even if an administrator selects a non-default install directory. -->
+    <CustomAction Id="SecurePrivilegedHelperAcl"
+                  Directory="INSTALLDIR"
+                  ExeCommand='"[SystemFolder]icacls.exe" "[INSTALLDIR]backend\privileged-helper" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" /T /C'
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="SecurePrivilegedHelperAcl" After="InstallFiles">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

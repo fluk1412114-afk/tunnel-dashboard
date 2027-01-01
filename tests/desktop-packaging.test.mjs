@@ -74,3 +74,28 @@ test('NSIS uninstall hook removes install leftovers without touching user memory
   assert.ok(hooks.includes('RMDir /r /REBOOTOK "$INSTDIR\\backups"'));
   assert.ok(!/APPDATA|TunnelDashboard\\memory/i.test(hooks.replace(/;.*$/gm, '')));
 });
+test('privileged helper uses per-machine installers and protected ACLs', async () => {
+  const tauri = JSON.parse(await fs.readFile(path.join(root, 'apps', 'desktop', 'src-tauri', 'tauri.conf.json'), 'utf8'));
+  assert.equal(tauri.bundle.windows.nsis.installMode, 'perMachine');
+  assert.deepEqual(tauri.bundle.windows.wix.fragmentPaths, ['wix/per-machine-security.wxs']);
+  assert.deepEqual(tauri.bundle.windows.wix.componentRefs, ['PerMachineSecurityComponent']);
+
+  const hooks = await fs.readFile(path.join(root, 'apps', 'desktop', 'src-tauri', 'nsis', 'hooks.nsh'), 'utf8');
+  assert.ok(hooks.includes('!macro NSIS_HOOK_POSTINSTALL'));
+  assert.ok(hooks.includes('icacls.exe'));
+  assert.ok(hooks.includes('/inheritance:r'));
+  assert.ok(hooks.includes('*S-1-5-18:(OI)(CI)F'));
+  assert.ok(hooks.includes('*S-1-5-32-544:(OI)(CI)F'));
+  assert.ok(hooks.includes('*S-1-5-32-545:(OI)(CI)RX'));
+
+  const wix = await fs.readFile(path.join(root, 'apps', 'desktop', 'src-tauri', 'wix', 'per-machine-security.wxs'), 'utf8');
+  assert.ok(wix.includes('SetProperty Id="INSTALLDIR"'));
+  assert.ok(wix.includes('AppData\\Local'));
+  assert.ok(wix.includes('SecurePrivilegedHelperAcl'));
+  assert.ok(wix.includes('Impersonate="no"'));
+  assert.ok(wix.includes('After="InstallFiles"'));
+  assert.ok(wix.includes('icacls.exe'));
+  const desktop = await fs.readFile(path.join(root, 'scripts', 'Build-Desktop.ps1'), 'utf8');
+  assert.ok(desktop.includes("installMode -ne 'perMachine'"));
+  assert.ok(desktop.includes("wix/per-machine-security.wxs"));
+});

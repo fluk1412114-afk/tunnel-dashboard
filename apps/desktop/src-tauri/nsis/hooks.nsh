@@ -19,3 +19,17 @@
   RMDir /REBOOTOK "$INSTDIR"
   td_uninstall_cleanup_done:
 !macroend
+!macro NSIS_HOOK_POSTINSTALL
+  ; Privileged helper binaries must never be writable by standard users.
+  ; Remove inherited ACLs and grant only SYSTEM/Admins full control and Users RX.
+  IfFileExists "$INSTDIR\backend\privileged-helper\PrivilegedHelper.exe" 0 td_helper_acl_missing
+    nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR\backend\privileged-helper" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" /T /C'
+    Pop $0
+    StrCmp $0 "0" td_helper_acl_done
+    MessageBox MB_ICONSTOP "Could not secure the privileged helper ACL (icacls exit code: $0). Installation will be aborted."
+    Abort
+  td_helper_acl_missing:
+    MessageBox MB_ICONSTOP "The privileged helper is missing from the installation. Installation will be aborted."
+    Abort
+  td_helper_acl_done:
+!macroend

@@ -108,6 +108,7 @@ export function createTunnelManager(options){
     const script="$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;$v=[IO.File]::ReadAllText($env:TD_CREDENTIAL_FILE).Trim();if(!$v.StartsWith('TDAPI2:')){throw 'Unsupported credential format'};$b=[Convert]::FromBase64String($v.Substring(7));$p=[Security.Cryptography.ProtectedData]::Unprotect($b,$null,[Security.Cryptography.DataProtectionScope]::LocalMachine);[Console]::Out.Write([Text.Encoding]::UTF8.GetString($p))";
     return execFileSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,TD_CREDENTIAL_FILE:file}}).trim();
   }
+  // The Bridge command is owned by this install root; older profiles may still point at another install (e.g. AppData\Local).
   function profileText(instance){
     return [
       'config_version: 1','control_plane:','  base_url: "https://api.openai.com"',
@@ -116,6 +117,13 @@ export function createTunnelManager(options){
       'admin_ui:','  open_browser: false','log:','  level: info','  format: json',
       'mcp:','  commands:','    - channel: main','      command: '+JSON.stringify(bridgeCommand),''
     ].join(String.fromCharCode(10));
+  }
+  async function syncBridgeCommand(id,instance){
+    if(instance.legacy)return;
+    const file=profileFile(id);
+    const text=await fs.readFile(file,'utf8').catch(()=> '');
+    if(text.includes(JSON.stringify(bridgeCommand)))return;
+    await fs.writeFile(file,profileText(instance),'utf8');
   }
   async function isListening(port){if(options.probePort)return await options.probePort(port);try{const response=await fetch('http://127.0.0.1:'+port+'/readyz',{signal:AbortSignal.timeout(1200)});return response.ok&&(await response.text()).trim()==='ready';}catch{return false;}}
   async function readPid(id){try{return Number((await fs.readFile(pidFile(id),'utf8')).trim())||0;}catch{return 0;}}
@@ -258,6 +266,7 @@ export function createTunnelManager(options){
       await fs.rm(pidFile(id),{force:true});
       if(!await portAvailable(instance.port))throw Error('Tunnel health port '+instance.port+' is occupied by another process; refusing to launch this instance.');
       await fs.access(tunnelExe).catch(()=>{throw Error('Tunnel Client executable is not installed. Start the Legacy Default Tunnel once to install it, then retry.');});
+      await syncBridgeCommand(id,instance);
       const key=await revealSecret(credentialFile(id));
       if(!key)throw Error('No API Key is saved for this Tunnel.');
       const startupId=randomUUID();

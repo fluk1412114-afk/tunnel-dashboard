@@ -412,7 +412,27 @@ export function registerComputerTools({ server, z, desktopAction, fs, os, enable
     inputSchema: z.object({}),
     annotations: { readOnlyHint: true, openWorldHint: false }
   }, async () => {
-    return { content: [{ type: 'text', text: JSON.stringify({ status: getBloodStatus() }) }] };
+    if (!bloodApi) {
+      updateBloodStatus('unavailable');
+      return { content: [{ type: 'text', text: JSON.stringify({ status: 'unavailable', worker: 'not configured' }) }] };
+    }
+    let blood;
+    try { blood = await (typeof bloodApi === 'function' ? bloodApi() : bloodApi); }
+    catch (error) { blood = { enabled: false, error: String(error?.message || error) }; }
+    if (!blood?.enabled || !blood.run) {
+      const detail = String(blood?.error || 'Blood worker unavailable');
+      const isAuth = /auth/i.test(detail);
+      updateBloodStatus(isAuth ? 'auth_failed' : 'unavailable');
+      return { content: [{ type: 'text', text: JSON.stringify({ status: getBloodStatus(), worker: detail }) }] };
+    }
+    // Report the live worker state, not only the last action result.
+    let worker = 'running';
+    let live = true;
+    try { if (blood.ping) await blood.ping(); }
+    catch (error) { live = false; worker = String(error?.message || error); }
+    const status = live ? 'ready' : 'unavailable';
+    updateBloodStatus(status);
+    return { content: [{ type: 'text', text: JSON.stringify({ status, worker }) }] };
   });
 
   server.registerTool('computer_start', {

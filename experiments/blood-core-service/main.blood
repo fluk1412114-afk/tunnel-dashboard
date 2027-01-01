@@ -1,0 +1,89 @@
+namespace td_blood_core_service
+
+@derive(std.Json)
+struct Request {
+    version: u64,
+    request_id: str,
+    operation: str,
+    state: str,
+    event: str,
+    now_ms: u64,
+    deadline_ms: u64,
+}
+
+@derive(std.Json)
+struct Response {
+    version: u64,
+    request_id: str,
+    status: str,
+    result: str,
+    error_code: str,
+}
+
+const PROTOCOL_VERSION: u64 = 1u64
+const MAX_REQUEST_BYTES: u64 = 4096u64
+
+fn transition(state: str, event: str, now_ms: u64, deadline_ms: u64) -> str {
+    if deadline_ms > 0u64 && now_ms >= deadline_ms && state != "completed" && state != "failed" && state != "cancelled" && state != "timeout" {
+        "timeout"
+    } else if state == "queued" && event == "start" {
+        "running"
+    } else if state == "running" && event == "complete" {
+        "completed"
+    } else if state == "running" && event == "fail" {
+        "failed"
+    } else if (state == "queued" || state == "running") && event == "cancel" {
+        "cancelled"
+    } else {
+        state.clone()
+    }
+}
+
+fn handle(move request: Request) -> Response {
+    if request.version != PROTOCOL_VERSION {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "error", result: "", error_code: "unsupported_version" }
+    } else if request.request_id.is_empty() || request.request_id.len() > 64u64 {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "error", result: "", error_code: "invalid_request_id" }
+    } else if request.operation == "hello" {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "ok", result: "td-blood-core/0.1.0", error_code: "" }
+    } else if request.operation == "health" {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "ok", result: "ready", error_code: "" }
+    } else if request.operation == "shutdown" {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "ok", result: "shutdown_acknowledged", error_code: "" }
+    } else if request.operation == "transition" {
+        let next = transition(request.state, request.event, request.now_ms, request.deadline_ms)
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "ok", result: next, error_code: "" }
+    } else {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "error", result: "", error_code: "unknown_operation" }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(MAX_REQUEST_BYTES + 1u64)?
+        if input.len() == 0u64 || input.len() > MAX_REQUEST_BYTES {
+            let response = Response { version: PROTOCOL_VERSION, request_id: "", status: "error", result: "", error_code: "request_too_large_or_empty" }
+            std.sys.Stdio.write_out(std.bytes.of_str(std.json.encode(response)))?
+            return
+        }
+        let text = input.to_str()?
+        let request: Request = std.json.decode(text)?
+        let response = handle(move request)
+        std.sys.Stdio.write_out(std.bytes.of_str(std.json.encode(response)))?
+    }
+}
+
+test "queued job starts and running job completes" {
+    assert transition("queued", "start", 10u64, 0u64) == "running"
+    assert transition("running", "complete", 10u64, 0u64) == "completed"
+}
+
+test "cancel is terminal from queued or running" {
+    assert transition("queued", "cancel", 10u64, 0u64) == "cancelled"
+    assert transition("running", "cancel", 10u64, 0u64) == "cancelled"
+}
+
+test "deadline produces timeout only for nonterminal jobs" {
+    assert transition("running", "start", 100u64, 100u64) == "timeout"
+    assert transition("completed", "start", 100u64, 100u64) == "completed"
+}

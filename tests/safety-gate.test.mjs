@@ -136,6 +136,22 @@ test('same inputs produce same fingerprint', () => {
   assert.equal(a, b);
 });
 
+test('fingerprint is stable when nested object keys arrive in a different order', () => {
+  const first = { cwd: 'D:\\repo', commands: ['Get-Date'], options: { timeoutMs: 120000, mode: 'safe' } };
+  const second = { options: { mode: 'safe', timeoutMs: 120000 }, commands: ['Get-Date'], cwd: 'D:\\repo' };
+  assert.equal(fingerprintAction('run_powershell_batch', first, 'target', 'context'),
+    fingerprintAction('run_powershell_batch', second, 'target', 'context'));
+});
+
+test('approval lifecycle accepts equivalent params with reordered keys', () => {
+  revokeAllApprovals();
+  const issuedParams = { cwd: 'D:\\repo', commands: ['Get-Date'], timeoutMs: 120000 };
+  const approvedParams = { timeoutMs: 120000, commands: ['Get-Date'], cwd: 'D:\\repo' };
+  const executedParams = { commands: ['Get-Date'], cwd: 'D:\\repo', timeoutMs: 120000 };
+  const { tokenId } = issueApprovalRequest('run_powershell_batch', issuedParams, 'target', 'context', RISK.HIGH);
+  assert.equal(approveApproval(tokenId, 'run_powershell_batch', approvedParams, 'target', 'context').ok, true);
+  assert.equal(consumeApproval(tokenId, 'run_powershell_batch', executedParams, 'target', 'context').ok, true);
+});
 test('different params produce different fingerprints', () => {
   const a = fingerprintAction('click', { x: 10, y: 20 });
   const b = fingerprintAction('click', { x: 11, y: 20 });
@@ -369,6 +385,8 @@ test('registerSafetyGateTools wires safety_request_approval -> safety_consume_ap
   assert.ok(!req.isError);
   const reqData = JSON.parse(req.content[0].text);
   assert.equal(reqData.status, APPROVAL_STATUS.PENDING);
+  assert.equal(reqData.target, 'demo.txt');
+  assert.equal(reqData.context, 'unit-test');
 
   const listedBefore = JSON.parse((await handlers.get('safety_pending_approvals')({})).content[0].text);
   assert.ok(listedBefore.pending.some(p => p.tokenId === reqData.tokenId));
@@ -377,13 +395,15 @@ test('registerSafetyGateTools wires safety_request_approval -> safety_consume_ap
   const confirm = await handlers.get('safety_consume_approval')({
     tokenId: reqData.tokenId,
     action: 'write_file',
-    params: { path: 'demo.txt', content: 'ok', overwrite: true },
+    // Same JSON values, deliberately reordered to mirror independent MCP calls.
+    params: { overwrite: true, content: 'ok', path: 'demo.txt' },
     target: 'demo.txt',
     context: 'unit-test',
   });
   assert.ok(!confirm.isError);
   const confirmData = JSON.parse(confirm.content[0].text);
   assert.equal(confirmData.ok, true);
+  assert.equal(confirmData.context, 'unit-test');
   assert.equal(confirmData.status, APPROVAL_STATUS.APPROVED);
 
   const listedAfter = JSON.parse((await handlers.get('safety_pending_approvals')({})).content[0].text);

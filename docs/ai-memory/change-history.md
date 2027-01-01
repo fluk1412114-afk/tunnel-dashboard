@@ -18,3 +18,5 @@
 - 2026-12-29T15:52:42.708Z — handoff_write `handoff/CURRENT.md` (revision a984c184621275064b549d40414f55c4286f4df90805f748e1ad74c786576e32).
 
 - 2026-12-29T15:52:42.819Z — handoff_complete `handoff/sessions/a984c184621275064b549d40414f55c4286f4df90805f748e1ad74c786576e32.md` (revision 93470823532afd7ebe3f938c0c5381c58ad844a9002db62d4663df0fbd8933ae).
+
+- 2027-01-01T15:46:07.292Z — memory_update `conventions.md` (revision 0eecef9cc8bca3309a0c5a368dfea43ab95d5ade13eb2bd8133ef1e6ebbc8547). [Previous version](revisions/conventions-bf2a9ab971aa8d2fcdf1a08237d43aa8b58b2a6e6feca153b4693fe002f39f5d.md)

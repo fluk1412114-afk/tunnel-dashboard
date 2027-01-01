@@ -208,6 +208,7 @@ try {
     if ($iconExit -ne 0) { throw "Desktop icon generation failed with exit code $iconExit." }
     if ($frontendExit -ne 0) { throw "Desktop frontend build failed with exit code $frontendExit." }
     if ($tauriExit -ne 0) { throw "Tauri installer build failed with exit code $tauriExit." }
+if ($Bundles.Count -eq 0 -or $Bundles -contains 'msi') {
 $wixSource = Get-ChildItem -LiteralPath (Join-Path $TauriRoot 'target/release/wix') -Filter 'main.wxs' -Recurse -File |
     Select-Object -First 1
 if (-not $wixSource) { throw 'Generated WiX source was not found; cannot verify MSI installation scope.' }
@@ -219,6 +220,7 @@ if (-not $wixText.Contains('InstallScope') -or -not $wixText.Contains('perMachin
     $wixFragment -notmatch 'SecurePrivilegedHelperAcl' -or
     $wixFragment -notmatch 'icacls.exe') {
     throw 'MSI must be per-machine and installed under Program Files.'
+}
 }
 } finally {
     Pop-Location

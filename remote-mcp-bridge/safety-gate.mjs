@@ -252,11 +252,40 @@ export function requiresApproval(level) {
 // ── Fingerprinting ─────────────────────────────────────────────────────────
 
 /**
- * Compute a deterministic fingerprint for an action+params+target+context tuple.
- * The fingerprint is used to bind an approval token to exactly that call.
+ * Normalize JSON-compatible values before hashing. Object key order is not
+ * semantically meaningful in MCP arguments, while array order is meaningful.
  */
+function canonicalizeFingerprintValue(value, seen = new WeakSet(), inArray = false) {
+  if (value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    return inArray ? null : undefined;
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) return null;
+  if (typeof value === 'bigint') throw new TypeError('BigInt is not valid in approval parameters');
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) throw new TypeError('Circular value is not valid in approval parameters');
+  seen.add(value);
+  let normalized;
+  if (Array.isArray(value)) {
+    normalized = value.map(item => canonicalizeFingerprintValue(item, seen, true));
+  } else {
+    normalized = Object.create(null);
+    for (const key of Object.keys(value).sort()) {
+      const item = canonicalizeFingerprintValue(value[key], seen, false);
+      if (item !== undefined) normalized[key] = item;
+    }
+  }
+  seen.delete(value);
+  return normalized;
+}
+
+/** Compute a deterministic fingerprint for an action+params+target+context tuple. */
 export function fingerprintAction(action, params, target, context) {
-  const payload = JSON.stringify({ action, params: params ?? {}, target: target ?? null, context: context ?? null });
+  const payload = JSON.stringify(canonicalizeFingerprintValue({
+    action,
+    params: params ?? {},
+    target: target ?? null,
+    context: context ?? null,
+  }));
   return createHash('sha256').update(payload, 'utf8').digest('hex').slice(0, 32);
 }
 
@@ -662,7 +691,7 @@ export function registerSafetyGateTools(server, { schema: z, dataRoot }) {
 
   server.registerTool('safety_request_approval', {
     title: 'Request Approval for High/Critical Action',
-    description: 'Issue a pending approval token for a HIGH or CRITICAL risk action. Present the returned tokenId and details to the user. Confirm with safety_consume_approval before passing tokenId to the target tool.',
+    description: 'Issue a pending approval token for a HIGH or CRITICAL risk action. Preserve the returned action, target, and context exactly: pass target/context to safety_consume_approval and as __approvalTarget/__approvalContext to the target tool, together with the returned tokenId as __approvalToken.',
     inputSchema: z.object({
       action: z.string().min(1),
       params: z.record(z.string(), z.unknown()).optional(),
@@ -686,6 +715,7 @@ export function registerSafetyGateTools(server, { schema: z, dataRoot }) {
       action,
       riskLevel: effectiveRisk,
       target: target ?? null,
+      context: context ?? null,
       impact: impact ?? null,
       expiresAt: new Date(expiresAt).toISOString(),
       message: effectiveRisk === 'CRITICAL'
@@ -715,6 +745,7 @@ export function registerSafetyGateTools(server, { schema: z, dataRoot }) {
         tokenId,
         action,
         target: target ?? null,
+      context: context ?? null,
         expiresAt: new Date(result.expiresAt).toISOString(),
         message: 'User approval confirmed. Token remains active until consumed once by the target tool.',
       });

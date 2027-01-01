@@ -624,7 +624,7 @@ function ensureBloodWorker() {
     try {
       const worker = await startBloodControlWorker({ executable: bloodExecutable, startupTimeoutMs: 8000 });
       bloodRetries = 0;
-      bloodApi = { enabled: true, worker, run: async (actionName, options, guard = null) => {
+      bloodApi = { enabled: true, worker, ping: () => worker.ping(), run: async (actionName, options, guard = null) => {
         const check = () => { if (guard) guard(); };
         if (actionName === 'Click') {
           const button = options.button === 'right' ? 2 : options.button === 'middle' ? 3 : 1;

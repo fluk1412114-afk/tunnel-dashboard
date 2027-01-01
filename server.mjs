@@ -67,6 +67,7 @@ const UV_EXE=path.join(os.homedir(),'.local','bin','uv.exe');
 const SERENA_CONFIG=path.join(STORE,'serena-project.json');
 const DASHBOARD_SETTINGS_FILE=path.join(STORE,'dashboard-settings.json');
 const TRAY_ENABLED_FILE=path.join(STORE,'tray-enabled.txt');
+// One backend root for every Tunnel: the Legacy profile and managed profiles must start the same Bridge.
 const multiTunnel=createTunnelManager({store:STORE,localStore:LOCAL_STORE,legacyProfile:PROFILE,legacyCredential:CREDENTIAL,tunnelExe:EXE,bridgeCommand:BRIDGE_COMMAND,project:getSerenaProject,serenaExe:SERENA_EXE,legacyStartupId:()=>startupId});
 const claudeBridgeSupervisor=createClaudeBridgeSupervisor({entry:BRIDGE_ENTRY,root:ROOT,dataRoot:STORE,serenaExe:SERENA_EXE,serenaEnabled:isSerenaEnabled,project:getSerenaProject,logFile:path.join(STORE,'logs','claude-mcp-bridge.log'),isTunnelReady:async()=>{if(await probe(TUNNEL_PORT))return true;try{return (await multiTunnel.list()).some(item=>item.running);}catch{return false;}}});
 let serenaInstallState='idle',serenaInstallStage='idle',serenaInstallMessage='',serenaInstallPromise=null;

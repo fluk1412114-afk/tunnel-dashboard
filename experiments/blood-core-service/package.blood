@@ -1,0 +1,5 @@
+﻿Package {
+    name: "td_blood_core_service"
+    version: "0.1.0"
+    entry: "td_blood_core_service.main"
+}

@@ -69,3 +69,5 @@ _archive/
 *.err
 experiments/blood-native-capture/*.exe
 experiments/blood-native-capture/live-service/*.lib
+/.agents/skills/*
+!/.agents/skills/td-source-audit/

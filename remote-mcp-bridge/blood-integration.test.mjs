@@ -145,6 +145,23 @@ test('computer_blood_status reports ready after a Blood action and unavailable a
   assert.equal(JSON.parse((await down.handlers.get('computer_blood_status')({})).content[0].text).status, 'unavailable');
 });
 
+test('computer_blood_status reports the live worker state before any action runs', async () => {
+  const ready = setup(Promise.resolve({ enabled: true, run: async () => 'OK', ping: async () => ({}) }));
+  const readyStatus = JSON.parse((await ready.handlers.get('computer_blood_status')({})).content[0].text);
+  assert.equal(readyStatus.status, 'ready');
+  assert.equal(readyStatus.worker, 'running');
+
+  const down = setup(Promise.resolve({ enabled: false, error: 'worker not ready' }));
+  const downStatus = JSON.parse((await down.handlers.get('computer_blood_status')({})).content[0].text);
+  assert.equal(downStatus.status, 'unavailable');
+  assert.equal(downStatus.worker, 'worker not ready');
+
+  const silent = setup(Promise.resolve({ enabled: true, run: async () => 'OK', ping: async () => { throw new Error('Blood control IPC timeout'); } }));
+  const silentStatus = JSON.parse((await silent.handlers.get('computer_blood_status')({})).content[0].text);
+  assert.equal(silentStatus.status, 'unavailable');
+  assert.match(silentStatus.worker, /timeout/i);
+});
+
 test("bloodApi provider function is re-invoked so a worker can start after handover", async () => {
   let calls = 0;
   const { handlers, calls: actions } = setup(async () => (++calls === 1

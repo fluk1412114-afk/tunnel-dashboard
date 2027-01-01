@@ -1,0 +1,107 @@
+﻿namespace td_blood_core_persistent
+
+@derive(std.Json)
+struct Request {
+    version: u64,
+    request_id: str,
+    operation: str,
+    state: str,
+    event: str,
+    now_ms: u64,
+    deadline_ms: u64,
+}
+
+@derive(std.Json)
+struct Response {
+    version: u64,
+    request_id: str,
+    status: str,
+    result: str,
+    error_code: str,
+}
+
+const PROTOCOL_VERSION: u64 = 1u64
+const MAX_FRAME_BYTES: u64 = 4096u64
+
+fn transition(state: str, event: str, now_ms: u64, deadline_ms: u64) -> str {
+    if deadline_ms > 0u64 && now_ms >= deadline_ms && state != "completed" && state != "failed" && state != "cancelled" && state != "timeout" {
+        "timeout"
+    } else if state == "queued" && event == "start" {
+        "running"
+    } else if state == "running" && event == "complete" {
+        "completed"
+    } else if state == "running" && event == "fail" {
+        "failed"
+    } else if (state == "queued" || state == "running") && event == "cancel" {
+        "cancelled"
+    } else {
+        state.clone()
+    }
+}
+
+fn handle(move request: Request) -> Response {
+    if request.version != PROTOCOL_VERSION {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "error", result: "", error_code: "unsupported_version" }
+    } else if request.request_id.is_empty() || request.request_id.len() > 64u64 {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "error", result: "", error_code: "invalid_request_id" }
+    } else if request.operation == "hello" {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "ok", result: "td-blood-core-persistent/0.1.0", error_code: "" }
+    } else if request.operation == "health" {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "ok", result: "ready", error_code: "" }
+    } else if request.operation == "shutdown" {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "ok", result: "shutdown_acknowledged", error_code: "" }
+    } else if request.operation == "transition" {
+        let next = transition(request.state, request.event, request.now_ms, request.deadline_ms)
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "ok", result: next, error_code: "" }
+    } else {
+        Response { version: PROTOCOL_VERSION, request_id: request.request_id, status: "error", result: "", error_code: "unknown_operation" }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let frame = std.bytes.Bytes.with_capacity(MAX_FRAME_BYTES)
+        loop {
+            let chunk = std.bytes.Bytes.with_capacity(4096u64)
+            let count = std.sys.Stdio.read_in(mut chunk)?
+            if count == 0u64 {
+                if frame.len() != 0u64 {
+                    fail std.sys.io(std.sys.IoKind.Invalid, "truncated_frame")
+                }
+                break
+            }
+            let shutdown = false
+            for i in 0..chunk.len() {
+                let byte = chunk.byte(i)
+                if byte == '\n' {
+                    if frame.len() == 0u64 {
+                        fail std.sys.io(std.sys.IoKind.Invalid, "empty_frame")
+                    }
+                    let line = frame.to_str()?.trim()
+                    let request: Request = std.json.decode(line)?
+                    shutdown = request.operation == "shutdown"
+                    let response = handle(move request)
+                    let output = std.bytes.Bytes.new()
+                    output.push_str(std.json.encode(response))
+                    output.push_byte('\n')
+                    std.sys.Stdio.write_out(output.view_of())?
+                    frame.clear()
+                    if shutdown { break }
+                } else {
+                    if frame.len() >= MAX_FRAME_BYTES {
+                        fail std.sys.io(std.sys.IoKind.Invalid, "frame_too_large")
+                    }
+                    frame.push_byte(byte)
+                }
+            }
+            if shutdown { break }
+        }
+    }
+}
+
+test "persistent transition semantics match the one-shot core" {
+    assert transition("queued", "start", 10u64, 0u64) == "running"
+    assert transition("running", "complete", 10u64, 0u64) == "completed"
+    assert transition("running", "cancel", 10u64, 0u64) == "cancelled"
+    assert transition("running", "noop", 100u64, 100u64) == "timeout"
+}

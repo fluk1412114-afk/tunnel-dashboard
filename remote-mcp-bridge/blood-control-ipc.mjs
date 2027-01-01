@@ -199,6 +199,7 @@ export async function startBloodControlWorker({ executable, host = '127.0.0.1', 
       if (!payload.length || payload.length > MAX_TEXT_BYTES) throw new RangeError(`text must encode to 1..${MAX_TEXT_BYTES} UTF-8 bytes`);
       return call(OPCODE.typeUtf8, 0, 0, payload, TRUST_CLAIM);
     },
+    ping: () => sendBloodControlRequest({ host, port, opcode: OPCODE.ping, timeoutMs: 350 }),
     close: async () => { if (!exited) await killWorker('closed'); },
     get status() { return exited ? 'exited' : 'running'; },
     get stderr() { return stderr; }

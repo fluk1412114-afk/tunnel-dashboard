@@ -38,6 +38,7 @@ async function setMode(mode, httpPort, ipcPort) {
   if (mode === 'legacy') process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE = '0';
   else delete process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE;
   if (mode === 'missing-exe') process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE_EXE = path.resolve('nonexistent-native-capture-readiness-test.exe');
+  else if (process.env.TD_TEST_NATIVE_CAPTURE_EXE) process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE_EXE = path.resolve(process.env.TD_TEST_NATIVE_CAPTURE_EXE);
   else delete process.env.TUNNEL_DASHBOARD_NATIVE_CAPTURE_EXE;
 }
 async function openStream(mode) {
@@ -168,5 +169,6 @@ const results = { startedAt: new Date().toISOString(), scenarios: {} };
 
 results.finishedAt = new Date().toISOString();
 results.pass = true;
-await fs.writeFile(path.resolve('phase10-production-readiness-metrics.json'), JSON.stringify(results, null, 2), 'utf8');
+const metricsPath = path.resolve(process.env.TD_TEST_METRICS_PATH || 'phase10-production-readiness-metrics.json');
+await fs.writeFile(metricsPath, JSON.stringify(results, null, 2), 'utf8');
 console.log(JSON.stringify(results, null, 2));

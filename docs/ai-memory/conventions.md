@@ -12,3 +12,4 @@
 - Keep operational telemetry separate from hidden model reasoning. Redact secrets in logs and tool results.
 - Add a focused test or assert-based self-check for non-trivial logic. Update docs only when durable behavior/contracts change.
 - Never claim visual/runtime verification that was not actually performed; state tests, gaps and risks.
+- Before installing, upgrading, or reinstalling the desktop app (NSIS/Tauri), stop all running TD processes: tunnel-dashboard.exe, its backend, Bridges, Tunnel Clients, Blood workers, and Tray controllers. Never install over a running TD.

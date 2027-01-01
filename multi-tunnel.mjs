@@ -41,6 +41,7 @@ export function createTunnelManager(options){
   const {store,localStore,legacyProfile,legacyCredential,tunnelExe,bridgeCommand,project,serenaExe}=options;
   const registryFile=path.join(store,'multi-tunnel','registry.json');
   const locks=new Map(),startLocks=new Map(),healthFailures=new Map(),reconnectLocks=new Set(),reconnectState=new Map();
+  let shuttingDown=false;
   const mcpWaitingSince=new Map();
   let registryQueue=Promise.resolve(),registryInitPromise=null;
 
@@ -238,6 +239,7 @@ export function createTunnelManager(options){
     throw Error('Tunnel '+instance.name+' did not become ready. Check '+logFile(instance.id));
   }
   async function start(id,{automatic=false}={}){
+    if(shuttingDown)throw Error('Tunnel manager is shutting down.');
     const startLock=startLocks.get(id);if(startLock)return startLock;
     if(locks.has(id))throw Error('A Tunnel action is already in progress.');
     const task=(async()=>{
@@ -281,13 +283,13 @@ export function createTunnelManager(options){
     locks.set(id,task);startLocks.set(id,task);
     try{return await task;}finally{if(locks.get(id)===task)locks.delete(id);if(startLocks.get(id)===task)startLocks.delete(id);}
   }
-  async function stop(id){
+  async function stop(id,{preserveAutoReconnect=false}={}){
     if(locks.has(id))throw Error('A Tunnel action is already in progress.');
     const task=(async()=>{
       const {instance}=await getInstance(id);
       if(instance.legacy)throw Error('Use the Legacy Default Tunnel controls.');
       let pid=await readPid(id);if(!pid)pid=await findManagedPid(id);
-      if(!pid){if(await isListening(instance.port))throw Error('Tunnel listener is active but no managed PID is recorded; refusing to stop an unknown process.');await setReconnectPreference(id,false);return {ok:true,alreadyStopped:true};}
+      if(!pid){if(await isListening(instance.port))throw Error('Tunnel listener is active but no managed PID is recorded; refusing to stop an unknown process.');if(!preserveAutoReconnect)await setReconnectPreference(id,false);return {ok:true,alreadyStopped:true};}
       if(pidAlive(pid)){
         if(!await verifyManagedProcess(pid,id))throw Error('Saved PID does not belong to this Tunnel Client/profile; refusing to stop it.');
         try{execFileSync('taskkill.exe',['/PID',String(pid),'/T','/F'],{stdio:'ignore',windowsHide:true});}catch{}
@@ -295,7 +297,7 @@ export function createTunnelManager(options){
       for(let i=0;i<40;i++){if(!pidAlive(pid)&&!(await isListening(instance.port)))break;await delay(250);}
       if(pidAlive(pid)||await isListening(instance.port))throw Error('Tunnel process or listener is still active; PID file and logs were preserved.');
       await fs.rm(pidFile(id),{force:true});
-      await setReconnectPreference(id,false);
+      if(!preserveAutoReconnect)await setReconnectPreference(id,false);
       healthFailures.delete(id);reconnectState.delete(id);
       await persistReconnectState(id).catch(()=>{});
       return {ok:true,stopped:true};
@@ -341,6 +343,7 @@ export function createTunnelManager(options){
     await persistReconnectState(id).catch(()=>{});
   }
   async function monitor(){
+    if(shuttingDown)return;
     const registry=await readRegistry();
     // Hydrate in-memory reconnect progress from the persisted registry so a Dashboard
     // restart does not reset attempts, backoff timing, or health-failure counts.
@@ -369,5 +372,18 @@ export function createTunnelManager(options){
       void start(instance.id,{automatic:true}).then(()=>{healthFailures.delete(instance.id);reconnectState.delete(instance.id);void persistReconnectState(instance.id).catch(()=>{});}).catch(error=>{retry.lastError=String(error?.message||error).slice(0,180);reconnectState.set(instance.id,retry);void persistReconnectState(instance.id).catch(()=>{});}).finally(()=>reconnectLocks.delete(instance.id));
     }
   }
-  return {list,create,update,start,stop,remove,pauseReconnect,monitor,logSources};
+  async function shutdown(){
+    shuttingDown=true;
+    await Promise.all([...new Set(startLocks.values())].map(task=>task.catch(()=>{})));
+    const registry=await readRegistry(),results=[];
+    for(const instance of registry.instances){
+      if(instance.legacy)continue;
+      const pending=locks.get(instance.id);
+      if(pending)await pending.catch(()=>{});
+      try{results.push({id:instance.id,...await stop(instance.id,{preserveAutoReconnect:true})});}
+      catch(error){results.push({id:instance.id,ok:false,error:String(error?.message||error)});}
+    }
+    return results;
+  }
+  return {list,create,update,start,stop,remove,pauseReconnect,monitor,logSources,shutdown};
 }

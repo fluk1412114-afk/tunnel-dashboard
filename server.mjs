@@ -74,6 +74,7 @@ let uvInstallState='idle',uvInstallMessage='',uvInstallPromise=null;
 
 let busy=false;
 let actionBusy=false;
+let shutdownPromise=null;
 let credentialMaskCache='',credentialMaskLoaded=false;
 let autoReconnectEnabled=false,reconnectTimer=null,reconnectAttempt=0,reconnecting=false,lastTunnelError='';
 let healthCheckInFlight=false,healthFailureCount=0,bridgeNotReadySince=0,bridgeWarningLogged=false;
@@ -996,7 +997,7 @@ const app=http.createServer(async(req,res)=>{
   try{
     if(req.method==='GET'&&req.url==='/api/processes')return send(res,200,await projectProcesses());
     if(req.method==='POST'&&req.url==='/api/processes/stop-all'){return send(res,403,{error:'Process stopping is disabled in Process Manager for safety.'});
-      if(actionBusy)throw Error('A Dashboard action is already in progress.');
+      if(shutdownPromise||actionBusy)throw Error('A Dashboard action is already in progress or the Dashboard is shutting down.');
       actionBusy=true;
       try{
         autoReconnectEnabled=false;cancelReconnect();lastTunnelError='';
@@ -1046,7 +1047,7 @@ const app=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&req.url==='/api/tunnels')return send(res,200,{items:await multiTunnel.list()});
     if(req.method==='POST'&&req.url==='/api/tunnels'){const b=await readBody(req);return send(res,201,{ok:true,item:await multiTunnel.create(b)});}
     const multiAction=req.url.match(/^\/api\/tunnels\/(legacy|[0-9a-f-]{36})\/(start|stop)$/i);
-    if(req.method==='POST'&&multiAction){const [,id,action]=multiAction;if(action==='start'){if(actionBusy)throw Error('A Dashboard action is already in progress.');claudeBridgeSupervisor.resume();await ensureSerenaInstalled();await ensureTunnelClientInstalled();const result=await multiTunnel.start(id);void claudeBridgeSupervisor.ensureStarted();return send(res,200,result);}const result=await multiTunnel.stop(id);void claudeBridgeSupervisor.ensureStarted();return send(res,200,result);}
+    if(req.method==='POST'&&multiAction){const [,id,action]=multiAction;if(shutdownPromise||actionBusy)throw Error('A Dashboard action is already in progress or the Dashboard is shutting down.');if(action==='start'){if(shutdownPromise||actionBusy)throw Error('A Dashboard action is already in progress or the Dashboard is shutting down.');claudeBridgeSupervisor.resume();await ensureSerenaInstalled();await ensureTunnelClientInstalled();const result=await multiTunnel.start(id);void claudeBridgeSupervisor.ensureStarted();return send(res,200,result);}const result=await multiTunnel.stop(id);void claudeBridgeSupervisor.ensureStarted();return send(res,200,result);}
     const multiDelete=req.url.match(/^\/api\/tunnels\/(legacy|[0-9a-f-]{36})$/i);
     if(req.method==='DELETE'&&multiDelete)return send(res,200,await multiTunnel.remove(multiDelete[1]));
     const multiUpdate=req.url.match(/^\/api\/tunnels\/(legacy|[0-9a-f-]{36})$/i);
@@ -1082,24 +1083,45 @@ const app=http.createServer(async(req,res)=>{
       return send(res,200,await saveId(id));
     }
     if(req.method==='POST'&&req.url==='/api/start'){
-      if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      if(shutdownPromise||actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress or the Dashboard is shutting down');
       actionBusy=true;
       try{claudeBridgeSupervisor.resume();autoReconnectEnabled=true;cancelReconnect();scheduleHealthCheck();await saveReconnectPreference();await logEvent('info','Start Tunnel requested — Auto Reconnect enabled');const result=await startTunnel();await logEvent('success',result.alreadyRunning?'Tunnel already running':'Tunnel is ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
     }
     if(req.method==='POST'&&req.url==='/api/stop'){
-      if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      if(shutdownPromise||actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress or the Dashboard is shutting down');
       actionBusy=true;
       try{autoReconnectEnabled=false;cancelReconnect();scheduleHealthCheck();lastTunnelError='';await saveReconnectPreference();await logEvent('warning','Stop Tunnel requested — Auto Reconnect disabled');const result=await stopTunnel();void claudeBridgeSupervisor.ensureStarted();await logEvent(result?'success':'error',result?'Tunnel stopped':'Tunnel stop failed');return send(res,200,{ok:result,autoReconnectEnabled:false});}finally{actionBusy=false;}
     }
     if(req.method==='POST'&&req.url==='/api/shutdown'){
-      claudeBridgeSupervisor.pause();
-      await claudeBridgeSupervisor.stop().catch(()=>{});
-      send(res,200,{ok:true,message:'Dashboard shutting down'});
-      setTimeout(()=>process.exit(0),200);
+      if(!shutdownPromise){
+        shutdownPromise=(async()=>{
+          const errors=[],tunnels=[];
+          autoReconnectEnabled=false;
+          cancelReconnect();
+          claudeBridgeSupervisor.pause();
+          const idleDeadline=Date.now()+30000;
+          while((actionBusy||busy)&&Date.now()<idleDeadline)await new Promise(resolve=>setTimeout(resolve,100));
+          if(actionBusy||busy)errors.push('An in-flight Dashboard action did not finish before the shutdown deadline; final process cleanup will be used.');
+          actionBusy=true;
+          await saveReconnectPreference().catch(error=>errors.push('Could not persist shutdown reconnect state: '+String(error?.message||error)));
+          try{await claudeBridgeSupervisor.stop();}catch(error){errors.push('Dashboard Bridge: '+String(error?.message||error));}
+          try{tunnels.push(...await multiTunnel.shutdown());}catch(error){errors.push('Multi-Tunnel shutdown: '+String(error?.message||error));}
+          try{const stopped=await stopTunnel();if(!stopped)errors.push('Legacy Tunnel did not stop.');tunnels.push({id:'legacy',stopped});}catch(error){errors.push('Legacy Tunnel: '+String(error?.message||error));}
+          let processCleanup={stopped:[]};
+          try{processCleanup=await stopAllProjectProcesses();}catch(error){errors.push('Final child-process cleanup: '+String(error?.message||error));}
+          const failedTunnels=tunnels.filter(item=>item.ok===false||item.stopped===false||item.error);
+          if(failedTunnels.length)errors.push(failedTunnels.length+' Tunnel instance(s) reported shutdown errors.');
+          await logEvent(errors.length?'error':'success',errors.length?'Tray Exit completed with cleanup warnings':'Tray Exit completed: all managed Tunnel and child processes stopped',{kind:'desktop-exit',tunnels,processes:processCleanup.stopped||[],errors}).catch(()=>{});
+          return {ok:errors.length===0,message:errors.length?'Dashboard stopped with cleanup warnings':'Dashboard and managed processes stopped',tunnels,processes:processCleanup.stopped||[],errors};
+        })();
+      }
+      const result=await shutdownPromise;
+      send(res,result.ok?200:207,result);
+      setTimeout(()=>process.exit(0),250);
       return;
     }
     if(req.method==='POST'&&req.url==='/api/restart'){
-      if(actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress');
+      if(shutdownPromise||actionBusy||reconnecting||busy)throw Error('A Tunnel start/restart/stop action is already in progress or the Dashboard is shutting down');
       actionBusy=true;
       try{claudeBridgeSupervisor.resume();autoReconnectEnabled=true;cancelReconnect();scheduleHealthCheck();await saveReconnectPreference();await logEvent('info','Restart Tunnel requested — Auto Reconnect enabled');await stopTunnel();const result=await startTunnel();await logEvent('success','Tunnel restarted and ready');return send(res,200,{...result,autoReconnectEnabled:true});}finally{actionBusy=false;}
     }

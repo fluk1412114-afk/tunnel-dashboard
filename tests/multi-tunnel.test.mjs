@@ -72,6 +72,19 @@ test('pauseReconnect persists a disabled preference for a managed Tunnel',async(
   }finally{await fs.rm(root,{recursive:true,force:true});}
 });
 
+test('shutdown blocks new Tunnel starts and preserves reconnect preferences',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'td-multi-shutdown-'));
+  try{
+    const manager=createTunnelManager({store:path.join(root,'store'),localStore:path.join(root,'local'),legacyProfile:path.join(root,'remote-mcp.yaml'),legacyCredential:path.join(root,'legacy.dpapi'),tunnelExe:path.join(root,'tunnel-client.exe'),bridgeCommand:'node bridge',project:root,serenaExe:path.join(root,'serena.exe'),probePort:async()=>false});
+    const item=await manager.create({name:'Shutdown Test',tunnelId:'tunnel_shutdown123',apiKey:'test-api-key-not-real-123456789'});
+    await manager.update(item.id,{autoReconnect:true});
+    const result=await manager.shutdown();
+    assert.equal(result.length,1);
+    assert.equal(result[0].ok,true);
+    assert.equal((await manager.list()).find(value=>value.id===item.id).autoReconnect,true);
+    await assert.rejects(()=>manager.start(item.id),/shutting down/);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+});
 test('imports the existing profile as Legacy Default without rewriting it',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'td-multi-tunnel-'));
   try{

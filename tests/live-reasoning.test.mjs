@@ -205,6 +205,9 @@ test('System Tray is opt-in and closing without it exits the desktop shell safel
   assert.match(desktop, /fn tray_enabled\(\) -> bool/);
   assert.match(desktop, /if tray_active \{/);
   assert.match(desktop, /shutdown_backend\(&app\)/);
+  assert.match(server, /await multiTunnel\.shutdown\(\)/);
+  assert.match(server, /await stopTunnel\(\)/);
+  assert.match(server, /stopAllProjectProcesses\(\)/);
   assert.match(ui, /id="trayEnabled"/);
   assert.match(launcher, /\$TrayEnabled = \$false/);
   assert.match(launcher, /if \(\$TrayEnabled -and/);

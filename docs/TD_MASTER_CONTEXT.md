@@ -1,7 +1,7 @@
 # TD Master Context
 
 > Shared onboarding context for AI assistants and contributors working on Tunnel Dashboard (TD).
-> Last verified against the repository: 2026-11-26.
+> Last verified against the repository: 2027-01-02.
 > This document is a concise project map, not a substitute for inspecting the current source code.
 
 ## 1. Project identity
@@ -24,7 +24,7 @@ Do not describe planned capabilities as already implemented. The source code and
 - `remote-mcp-bridge/`: internal TD module containing the MCP Bridge source, launcher and dependencies. The Bridge runs as a separate stdio MCP process when launched by the Tunnel Client.
 - Tunnel Client: the existing client workflow owns the Bridge child-process lifecycle.
 - Serena: local code-intelligence MCP upstream, connected through the Bridge; actual availability depends on the machine's installation/configuration.
-- `apps/desktop/`: Tauri 2 desktop-shell prototype/build area. Verify current release/build status before claiming it is the production runtime.
+- `apps/desktop/`: Tauri 2 Windows desktop shell and build area; it reuses the shared Dashboard UI/backend. Verify the specific installed artifact before making installation claims.
 - `scripts/`: Windows startup, packaging, watchdog and maintenance scripts.
 - Root `AGENTS.md`: mandatory repository-specific development rules.
 - `README.md`: installation, operation, architecture, storage and security guidance.
@@ -47,6 +47,15 @@ Important user-data locations documented by the project:
 Never commit, print, copy into releases, or ask users to share API keys, populated Tunnel profiles, DPAPI credential files, or other secrets. Credentials are machine/user-specific; do not copy them between PCs.
 
 The repository is Windows x64 focused. A portable release includes a Node.js runtime and Bridge dependencies; verify the current release assets and scripts before giving version-specific installation advice.
+
+### Blood migration status (verified 2027-01-02)
+
+- Root app version is 0.5.9.
+- Node.js `server.mjs` and the Node MCP Bridge remain the production runtime.
+- Existing Blood native capture and computer-control workers are production components.
+- `experiments/blood-runtime/` Phase 1 is complete and verified in isolation; it is not wired into installed TD.
+- `experiments/blood-backend/` Phase 2 is partial. Several endpoints are scaffolds/placeholders; full API/SSE parity is not achieved and the service is not production-wired.
+- Phases 3–8 are not complete. See root `ROADMAP.md` and the Phase reports for exit gates.
 
 ## 4. Existing features and boundaries
 
@@ -156,3 +165,12 @@ When sources disagree, use this order:
 5. Older chat history or assumptions.
 
 Update this file when a material architecture, security boundary, core workflow or feature-status change is verified. Keep it concise; put detailed specifications in focused docs and link them here. Never update status based only on an intention or unverified claim.
+
+## 11. Canonical documentation
+
+- `README.md`: user-facing overview and documentation index.
+- `ARCHITECTURE.md`: current high-level architecture.
+- `ROADMAP.md`: verified implementation and migration status.
+- `CONTRIBUTING.md` and `SECURITY.md`: contribution and security expectations.
+- `docs/DEVELOPMENT.md`, `docs/BUILD.md`, `docs/TESTING.md`, `docs/RELEASE.md`, and `docs/TROUBLESHOOTING.md`: operational procedures.
+- `docs/ai-memory/index.md`: catalog for the existing progressive AI memory store.

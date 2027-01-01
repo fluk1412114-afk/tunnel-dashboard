@@ -75,3 +75,16 @@ Never cut: validation at trust boundaries, error handling that prevents data los
 - Keep memories concise, durable and factual. Record stable project conventions, architecture invariants and non-obvious operational knowledge, not conversation transcripts or temporary task state.
 - Update memory through the revision-aware CLI/MCP write protocol. Read the latest revision first; preserve history and approval requirements for design decisions.
 - docs/ai-memory/ is the TD-native shared memory store. Do not depend on .serena/ being present. Source code and tests remain authoritative when memory conflicts with implementation.
+
+## Canonical Documentation Map
+
+- `README.md`: user-facing overview, quick start and documentation index.
+- `ARCHITECTURE.md`: current high-level component and runtime architecture.
+- `ROADMAP.md`: verified implementation and migration phase status.
+- `CONTRIBUTING.md`: change, testing and delivery expectations.
+- `SECURITY.md`: security boundaries and reporting guidance.
+- `docs/TD_MASTER_CONTEXT.md`: AI/contributor onboarding context; keep it concise and repository-grounded.
+- `docs/DEVELOPMENT.md`, `docs/BUILD.md`, `docs/TESTING.md`, `docs/RELEASE.md`: operational development procedures.
+- `docs/ai-memory/`: the existing progressive shared memory store. Do not create a parallel memory system.
+
+When a detailed specification conflicts with current source/tests, source and tests win. A specification records intended behavior; it is not proof that behavior is currently implemented. Update the relevant index/link when adding a canonical document.

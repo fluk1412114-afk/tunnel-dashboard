@@ -104,10 +104,33 @@ powershell -ExecutionPolicy Bypass -File .\\scripts\\Build-Desktop.ps1
 
 ## 📚 Documentation
 
-- [Multi-Tunnel User Guide (Thai)](docs/MULTI-TUNNEL-USER-GUIDE.md)
+### Project overview
+- [Architecture](ARCHITECTURE.md) — current components and runtime boundaries.
+- [Roadmap](ROADMAP.md) — verified implementation and migration status.
 - [Project Structure](docs/PROJECT-STRUCTURE.md)
+- [Changelog](CHANGELOG.md)
+
+### Development
+- [Contributing](CONTRIBUTING.md)
+- [Development Setup](docs/DEVELOPMENT.md)
+- [Build Guide](docs/BUILD.md)
+- [Testing Guide](docs/TESTING.md)
+- [Release Guide](docs/RELEASE.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+
+### Technical references
+- [Blood Migration — Phase 0](docs/BLOOD-MIGRATION-PHASE0.md)
+- [Blood Migration — Phase 1](docs/BLOOD-MIGRATION-PHASE1.md)
+- [Blood Migration — Phase 2](docs/BLOOD-MIGRATION-PHASE2.md)
 - [Windows Desktop Architecture](docs/DESKTOP-ARCHITECTURE.md)
 - [Multi-Tunnel Architecture](docs/MULTI-TUNNEL-ARCHITECTURE.md)
+- [Multi-Tunnel User Guide](docs/MULTI-TUNNEL-USER-GUIDE.md)
+- [Tool Gateway Specification](docs/tool-gateway-spec.md)
+- [Security Policy](SECURITY.md)
+
+### AI context
+- [TD Master Context](docs/TD_MASTER_CONTEXT.md)
+- [Central AI Memory](docs/ai-memory/index.md)
 
 ## 🇹🇭 ภาษาไทย
 

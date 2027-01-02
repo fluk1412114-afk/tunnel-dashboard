@@ -61,7 +61,7 @@ releases/
 
 # Local-only agent skills (do not publish to GitHub)
 /.agents/skills/superpowers/
-/.agents/skills/ponytail/
+/.agents/skills/ponytail*/
 
 # Local archives, imported agent packs, and generated experiment artefacts
 _archive/
@@ -70,4 +70,14 @@ _archive/
 experiments/blood-native-capture/*.exe
 experiments/blood-native-capture/live-service/*.lib
 /.agents/skills/*
+!/.agents/skills/*/
+!/.agents/skills/*/SKILL.md
+/.agents/skills/ponytail*/
+/.agents/skills/superpowers/
+/.agents/skills/using-superpowers/
+/.agents/skills/diagnosing-superpowers/
+/.agents/skills/poteto*/
+/.agents/skills/setup-pstack/
+/.agents/skills/swarm/
 !/.agents/skills/td-source-audit/
+!/.agents/skills/td-development-workflow/

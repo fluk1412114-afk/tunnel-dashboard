@@ -1,6 +1,6 @@
 # TD Conventions
 
-- Follow root `AGENTS.md` ("Ponytail, lazy senior dev mode"): smallest complete diff, existing architecture/patterns, no speculative abstractions or dependencies.
+- Follow root `AGENTS.md` ("Tunnel Dashboard Agent Guidelines"): smallest complete diff, existing architecture/patterns, no speculative abstractions or dependencies.
 - Before edits inspect task code, callers, tests, fixtures, configuration, exports and user-visible compatibility. Search callers before changing shared functions.
 - Use ESM imports/exports and existing Node patterns. Keep changes backward-compatible unless the requested behavior requires otherwise.
 - Shared web UI lives in root `index.html`; Tauri must reuse it. Do not fork desktop UI or duplicate backend lifecycle logic.

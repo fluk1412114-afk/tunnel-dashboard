@@ -55,7 +55,7 @@ The repository is Windows x64 focused. A portable release includes a Node.js run
 - Existing Blood native capture and computer-control workers are production components.
 - `experiments/blood-runtime/` Phase 1 is complete and verified in isolation; it is not wired into installed TD.
 - `experiments/blood-backend/` Phase 2 is partial. Several endpoints are scaffolds/placeholders; full API/SSE parity is not achieved and the service is not production-wired.
-- Phases 3–8 are not complete. See root `ROADMAP.md` and the Phase reports for exit gates.
+- Phases 3โ€“8 are not complete. See root `ROADMAP.md` and the Phase reports for exit gates.
 
 ## 4. Existing features and boundaries
 
@@ -94,15 +94,13 @@ Read and follow root `AGENTS.md` before editing. Key requirements:
 9. Be precise about what was tested and what was not. Never claim visual inspection or runtime verification that did not occur.
 10. The project owner has final authority. Do not publish releases or make destructive changes without explicit authorization.
 
-### Ponytail development skill
+### Agent skills
 
-- Unified project-local skill: `.agents/skills/ponytail/SKILL.md`.
-- AI collaborators should read and follow it for coding tasks when the host supports project-local skills.
-- Default behavior is **Full**: make the smallest complete change, inspect affected callers and update focused checks/docs as needed.
-- Available levels: `/ponytail lite`, `/ponytail full`, `/ponytail ultra`, and `/ponytail off`.
-- Read-only actions: `/ponytail review`, `/ponytail audit`, `/ponytail debt`, `/ponytail gain`, and `/ponytail help`.
-- Host slash-command support varies. Do not claim a command is available unless verified; the skill file defines the behavior.
-
+- Use `.agents/skills/td-development-workflow/SKILL.md` as the project workflow entry point.
+- Use `.agents/skills/td-source-audit/SKILL.md` for source selection and dependency/data-flow audits.
+- Use focused core skills for TDD, systematic debugging, verification, planning and code review when their triggers apply.
+- Optional and framework-specific skills live under the top-level `skills/` directory and are discovered by the Tunnel Dashboard Bridge.
+- Ponytail and Superpowers skills are local-only and must not be published to GitHub.
 ## 6. Performance and UX priorities
 
 Keep TD lightweight while retaining functionality:
